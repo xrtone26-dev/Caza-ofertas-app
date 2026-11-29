@@ -18,6 +18,8 @@ const GAME_CARDS = [
   { key: 'ninja', icon: '⚔️', title: 'Ninja Cut', desc: 'Corta frutas, esquiva bombas', grad: 'from-emerald-400 via-green-600 to-teal-800' },
   { key: 'clicker', icon: '⚡', title: 'Click Challenge', desc: 'Toca lo más rápido que puedas', grad: 'from-yellow-300 via-yellow-500 to-orange-600' },
 ];
+// Botones direccionales en pantalla de 2048 (desactivados: en teléfono se juega solo con gestos de deslizar).
+const SHOW_2048_DPAD = false;
 const EMPTY_SCORES = { '2048': 0, tetris: 0, memory: 0, ninja: 0, clicker: 0 };
 
 // ---------------------------------------------------------------------------
@@ -1921,7 +1923,22 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     }
   };
 
+  // 2048: el movimiento se dispara apenas el dedo recorre ~26px (sin esperar a soltar) y permite encadenar deslizamientos.
+  const swipedRef = useRef(false);
+  const handleTouchMove2048 = (e) => {
+    if (activeGame !== '2048' || is2048Paused || gamePhase !== 'playing') return;
+    if (!touchStartRef.current.x || !e.touches || e.touches.length === 0) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
+    if (Math.abs(dx) > Math.abs(dy)) move2048(dx > 0 ? 'right' : 'left'); else move2048(dy > 0 ? 'down' : 'up');
+    swipedRef.current = true;
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
   const handleTouchEnd = (e) => {
+    if (activeGame === '2048' && swipedRef.current) { swipedRef.current = false; touchStartRef.current = { x: 0, y: 0 }; return; }
     if (!touchStartRef.current.x || !touchStartRef.current.y || e.changedTouches.length === 0) return;
     const diffX = e.changedTouches[0].clientX - touchStartRef.current.x;
     const diffY = e.changedTouches[0].clientY - touchStartRef.current.y;
@@ -2013,21 +2030,37 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     );
   };
 
-  const renderUnifiedPauseOverlay = (onResume, onQuit) => (
-    <div className="absolute inset-0 bg-neutral-950/90 z-50 flex flex-col items-center justify-center p-6 text-center text-white backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
-      <div className="my-auto w-full flex flex-col items-center">
-        <h2 className="text-3xl font-black text-yellow-400 mb-2 uppercase tracking-widest">JUEGO PAUSADO</h2>
-        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 my-4 max-w-sm w-full space-y-1 shadow-lg">
-          <p className="text-sm font-black text-white">Juego desarrollado por Omar Navarro para CapiBaraML</p>
-        </div>
+  const PAUSE_HELP = {
+    '2048': ['Desliza el dedo (o usa flechas / WASD) para mover todas las fichas.', 'Al chocar dos fichas iguales se suman en una sola.', 'Llega a 2048 y sigue por tu récord; si te equivocas usa Deshacer.'],
+    tetris: ['Desliza a los lados para mover la pieza y toca la pantalla para rotarla.', 'Usa los botones para caída rápida y guardar pieza (Hold).', 'Completa líneas para sumar puntos y no dejes que el tablero se llene.'],
+    memory: ['Voltea dos cartas por turno y encuentra todas las parejas.', 'Hazlo en el menor tiempo y con menos movimientos para ganar más estrellas.', 'Las pistas son limitadas: úsalas con cuidado.'],
+    ninja: ['Desliza el dedo para cortar la fruta que sube.', 'Cuidado con las bombas: te quitan una vida.', 'Si pierdes todas las vidas (o se acaba el tiempo en arcade) termina la partida.'],
+  };
 
-        <div className="flex flex-col gap-3 w-full max-w-xs">
-          <button onClick={onResume} className="px-6 py-3 bg-yellow-400 text-black font-black rounded-xl text-xs uppercase shadow-lg hover:scale-105 transition-all">Reanudar Partida ▶️</button>
-          <button onClick={() => setIsEffectsMuted(!isEffectsMuted)} className="px-6 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-neutral-700">
+  const renderUnifiedPauseOverlay = (onResume, onQuit) => (
+    <div role="dialog" aria-label="Juego pausado" data-testid="pause-overlay" className="absolute inset-0 bg-neutral-950/92 z-50 flex flex-col items-center p-4 pt-16 text-center text-white backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto overscroll-contain" style={{ touchAction: 'pan-y' }}>
+      <div className="my-auto w-full flex flex-col items-center">
+        <h2 className="text-2xl sm:text-3xl font-black text-yellow-400 mb-1 uppercase tracking-widest">JUEGO PAUSADO</h2>
+        <p className="text-xs text-neutral-300 font-bold mb-3">{GAME_LABELS[activeGame]}</p>
+        {PAUSE_HELP[activeGame] && (
+          <div className="bg-neutral-900 border border-neutral-700 rounded-2xl p-3 sm:p-4 mb-4 max-w-sm w-full text-left shadow-lg">
+            <p className="text-[11px] font-black uppercase tracking-wide text-yellow-300 mb-1.5">Cómo se juega</p>
+            <ul className="space-y-1.5 text-[13px] leading-snug text-neutral-100 list-disc pl-4">
+              {PAUSE_HELP[activeGame].map((t) => <li key={t}>{t}</li>)}
+            </ul>
+          </div>
+        )}
+        <div className="flex flex-col gap-2.5 w-full max-w-xs">
+          <button onClick={onResume} className="min-h-[48px] px-6 py-3 bg-yellow-400 text-black font-black rounded-xl text-sm uppercase shadow-lg active:scale-95 transition-all">Reanudar ▶️</button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button onClick={() => { startPlaying(); }} data-testid="pause-restart" className="min-h-[46px] px-3 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-1.5 border border-neutral-600 active:scale-95 transition-all"><RotateCcw size={15} /> Reiniciar</button>
+            <button onClick={exclusive ? backToHub : onQuit} data-testid="pause-exit" className="min-h-[46px] px-3 py-2.5 bg-red-900/50 hover:bg-red-900/80 text-red-200 font-bold rounded-xl text-sm border border-red-500/40 active:scale-95 transition-all">Salir</button>
+          </div>
+          <button onClick={() => setIsEffectsMuted(!isEffectsMuted)} className="min-h-[40px] px-6 py-2 bg-transparent text-neutral-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-neutral-700">
             {isEffectsMuted ? <VolumeX size={14} /> : <Volume2 size={14} />} Sonido: {isEffectsMuted ? 'Silenciado' : 'Activado'}
           </button>
-          <button onClick={onQuit} className="px-6 py-2.5 bg-red-900/40 hover:bg-red-900/70 text-red-300 font-bold rounded-xl text-xs border border-red-500/30 transition-all">Menú Principal</button>
         </div>
+        <p className="text-[11px] text-neutral-400 font-semibold mt-4">Juego desarrollado por Omar Navarro para CapiBaraML</p>
       </div>
     </div>
   );
@@ -2081,8 +2114,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
   // 2048: tablero cuadrado que cabe junto al D-pad (abajo en vertical, al costado en horizontal).
   const board2048 = clampN(
-    Math.floor(Math.min(bw - 16 - (landscape ? 200 : 0), bh - 56 - 44 - 14 - (isMobile && !landscape ? 150 : 28))),
-    exclusive ? 110 : 150, 480
+    Math.floor(Math.min(bw - 16 - (SHOW_2048_DPAD && landscape ? 200 : 0), bh - 56 - 44 - 14 - (SHOW_2048_DPAD && isMobile && !landscape ? 150 : 28))),
+    exclusive ? 110 : 150, exclusive ? 640 : 480
   );
 
   // Memorama: cuadrado que cabe bajo la barra de estado.
@@ -2174,12 +2207,24 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     return <div className="w-full flex flex-wrap justify-between items-center px-1 gap-1.5 z-10 mt-2 shrink-0">{moveBtns}{actionBtns}</div>;
   };
 
+  const pausable = ['2048', 'tetris', 'memory', 'ninja'].includes(activeGame);
+  const isPausedNow = activeGame === '2048' ? is2048Paused : activeGame === 'tetris' ? isTetrisPaused : activeGame === 'memory' ? isMemoryPaused : isNinjaPaused;
+  const setPausedNow = (paused) => {
+    if (activeGame === '2048') setIs2048Paused(paused);
+    else if (activeGame === 'tetris') setIsTetrisPaused(paused);
+    else if (activeGame === 'memory') setIsMemoryPaused(paused);
+    else if (activeGame === 'ninja') setNinjaPausedState(paused);
+  };
+
   useEffect(() => {
     if (!gameFill) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') backToHub(); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (gamePhase === 'playing' && pausable) setPausedNow(!isPausedNow); else backToHub();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [gameFill, activeGame]);
+  }, [gameFill, activeGame, gamePhase, isPausedNow]);
 
   // Métricas en vivo de la partida (arriba a la derecha): solo leen el estado existente.
   const getHudItems = () => {
@@ -2205,10 +2250,21 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       >
         <span aria-hidden="true" className="text-base leading-none">←</span> <span>Salir</span>
       </button>
+      {gamePhase === 'playing' && pausable && (
+        <button
+          type="button"
+          onClick={() => setPausedNow(!isPausedNow)}
+          aria-label={isPausedNow ? 'Reanudar partida' : 'Pausar partida'}
+          data-testid="game-pause"
+          className="pointer-events-auto min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur text-yellow-300 font-black text-xs flex items-center justify-center gap-1 border border-white/25 shadow-lg transition"
+        >
+          {isPausedNow ? <Play size={18} /> : <Pause size={18} />} <span className="hidden sm:inline">{isPausedNow ? 'Reanudar' : 'Pausa'}</span>
+        </button>
+      )}
       {(gamePhase === 'playing' || gamePhase === 'gameover') && (
-        <div data-testid="game-hud" aria-live="off" className="pointer-events-none flex flex-wrap justify-end gap-1.5 max-w-[70%]">
+        <div data-testid="game-hud" aria-live="off" className="pointer-events-none flex flex-wrap justify-end gap-1.5 ml-auto max-w-[calc(100%-150px)] sm:max-w-[60%]">
           {getHudItems().map(([label, val]) => (
-            <div key={label} className="px-2 py-1 min-w-[52px] rounded-lg bg-black/65 backdrop-blur border border-white/20 text-white text-right leading-tight shadow">
+            <div key={label} className="px-2 py-1 min-w-[46px] rounded-lg bg-black/65 backdrop-blur border border-white/20 text-white text-right leading-tight shadow">
               <div className="text-[9px] uppercase tracking-wide text-white/75 font-bold">{label}</div>
               <div className="text-sm font-black tabular-nums">{val}</div>
             </div>
@@ -2735,7 +2791,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
               {/* JUGANDO 2048 */}
               {activeGame === '2048' && gamePhase === 'playing' && (
-                <div className={`w-full h-full flex ${landscape ? 'flex-row gap-4' : 'flex-col'} items-center justify-center p-2 pt-12 sm:pt-14 select-none touch-none relative`} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
+                <div className={`w-full h-full flex ${landscape ? 'flex-row gap-4' : 'flex-col'} items-center justify-center p-2 pt-12 sm:pt-14 select-none touch-none relative`} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove2048} style={{ touchAction: 'none' }} onTouchEnd={handleTouchEnd}>
                   {is2048Paused && renderUnifiedPauseOverlay(() => setIs2048Paused(false), () => setGamePhase('menu'))}
                   <div className="flex flex-col items-center">
                   <div className="flex justify-between items-center mb-2 px-1" style={{ width: board2048 }}>
@@ -2750,13 +2806,15 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                     )))}
                   </div>
                   
-                  {!isMobile && (
+                  {!isMobile ? (
                     <p className="text-[10px] sm:text-[11px] text-neutral-500 mt-2 font-medium px-4 text-center">💡 En PC usa Teclas de Flecha / WASD</p>
+                  ) : (
+                    <p className="text-[11px] text-neutral-400 mt-3 font-semibold px-4 text-center">👆 Desliza en cualquier dirección para mover las fichas</p>
                   )}
                   </div>
 
                   {/* ON-SCREEN BUTTONS 2048 MOBILE */}
-                  {isMobile && (
+                  {SHOW_2048_DPAD && isMobile && (
                     <div className={`grid grid-cols-3 gap-2 w-[180px] z-10 shrink-0 ${landscape ? '' : 'mt-3'}`}>
                       <div />
                       <button onClick={() => move2048('up')} className="gz-pad bg-[#222c44]/90 active:bg-[#34415f] border border-[#34415f] text-amber-300 min-h-[56px] rounded-2xl flex items-center justify-center shadow-lg touch-manipulation"><ArrowUp size={24} /></button>
