@@ -2179,7 +2179,6 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     const onKey = (e) => { if (e.key === 'Escape') backToHub(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameFill, activeGame]);
 
   // Métricas en vivo de la partida (arriba a la derecha): solo leen el estado existente.
