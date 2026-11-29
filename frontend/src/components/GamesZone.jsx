@@ -127,7 +127,10 @@ const tile2048Style = (val) => {
 
 // Capa visual compartida de la zona de juegos (solo estilos; no toca la lógica).
 const GAMES_CSS = `
-.gz-stage{background:radial-gradient(120% 90% at 50% 0%,#1c2640 0%,#131a2b 55%,#0e131f 100%);border-color:#2b3550}
+.gz-stage{background:radial-gradient(120% 90% at 50% 0%,#1c2640 0%,#131a2b 55%,#0e131f 100%);border-color:#2b3550;isolation:isolate}
+.gz-stage::before{content:'';position:absolute;inset:-20%;z-index:-1;pointer-events:none;background:radial-gradient(40% 35% at 20% 25%,rgba(99,102,241,.22),transparent 70%),radial-gradient(35% 30% at 80% 75%,rgba(236,72,153,.16),transparent 70%),radial-gradient(30% 25% at 70% 20%,rgba(34,211,238,.12),transparent 70%);animation:gz-drift 16s ease-in-out infinite alternate;will-change:transform}
+@keyframes gz-drift{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(2%,2%,0) scale(1.06)}}
+@media (prefers-reduced-motion:reduce){.gz-stage::before{animation:none}}
 @keyframes gz-pop{0%{transform:scale(.84)}60%{transform:scale(1.06)}100%{transform:scale(1)}}
 .gz-pop{animation:gz-pop .16s ease-out}
 .gz-cell{box-shadow:inset 0 2px 0 rgba(255,255,255,.2),inset 0 -3px 0 rgba(0,0,0,.22),inset 0 0 0 1px rgba(0,0,0,.18)}
@@ -136,6 +139,85 @@ const GAMES_CSS = `
 .gz-hud{background:rgba(15,21,36,.72);border:1px solid #2b3550}
 @media (prefers-reduced-motion:reduce){.gz-pop{animation:none}.gz-pad{transition:none}}
 `;
+
+// Ilustraciones vectoriales de cada juego (SVG ligero, animado solo con transform/opacity).
+function GameArt({ gameKey, className = '' }) {
+  const gloss = <linearGradient id={`gl-${gameKey}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity=".55" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>;
+  const wrap = (children) => (
+    <svg viewBox="0 0 200 150" className={className} role="img" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
+      <defs>{gloss}</defs>
+      <ellipse cx="100" cy="138" rx="62" ry="7" fill="#000" opacity=".22" />
+      {children}
+    </svg>
+  );
+  if (gameKey === '2048') {
+    const T = [[44, 22, '#eee4da', '#776e65', '2'], [104, 22, '#f2b179', '#fff', '8'], [44, 78, '#edc22e', '#fff', '64'], [104, 78, '#f65e3b', '#fff', '2048']];
+    return wrap(
+      <g className="gz-float">
+        <rect x="30" y="8" width="140" height="124" rx="16" fill="#161e31" stroke="#2b3550" strokeWidth="3" />
+        {T.map(([x, y, bg, fg, t]) => (
+          <g key={t}>
+            <rect x={x} y={y} width="52" height="48" rx="9" fill={bg} />
+            <rect x={x} y={y} width="52" height="24" rx="9" fill={`url(#gl-${gameKey})`} />
+            <text x={x + 26} y={y + 31} textAnchor="middle" fontSize={t.length > 3 ? 17 : 22} fontWeight="900" fill={fg} fontFamily="system-ui,sans-serif">{t}</text>
+          </g>
+        ))}
+      </g>
+    );
+  }
+  if (gameKey === 'tetris') {
+    const B = (x, y, c) => (<g key={`${x}-${y}`}><rect x={x} y={y} width="26" height="26" rx="5" fill={c} /><rect x={x} y={y} width="26" height="13" rx="5" fill={`url(#gl-${gameKey})`} /><rect x={x + 1.5} y={y + 1.5} width="23" height="23" rx="4" fill="none" stroke="#000" strokeOpacity=".18" /></g>);
+    return wrap(
+      <g>
+        <g className="gz-float">{[B(74, 8, '#a855f7'), B(48, 34, '#a855f7'), B(74, 34, '#a855f7'), B(100, 34, '#a855f7')]}</g>
+        {[B(30, 106, '#22d3ee'), B(56, 106, '#22d3ee'), B(82, 106, '#22d3ee'), B(108, 106, '#22d3ee'), B(134, 106, '#facc15'), B(134, 80, '#facc15'), B(108, 80, '#f43f5e'), B(82, 80, '#f43f5e'), B(160, 106, '#4ade80')]}
+      </g>
+    );
+  }
+  if (gameKey === 'memory') {
+    return wrap(
+      <g>
+        <g className="gz-tilt-l">
+          <rect x="30" y="26" width="64" height="92" rx="10" fill="#6d28d9" stroke="#fff" strokeOpacity=".7" strokeWidth="3" />
+          <rect x="40" y="36" width="44" height="72" rx="6" fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth="2" strokeDasharray="4 4" />
+          <text x="62" y="84" textAnchor="middle" fontSize="30" fill="#fff" fillOpacity=".8" fontWeight="900">?</text>
+        </g>
+        <g className="gz-tilt-r">
+          <rect x="106" y="20" width="64" height="92" rx="10" fill="#fff" stroke="#f0abfc" strokeWidth="3" />
+          <rect x="106" y="20" width="64" height="46" rx="10" fill={`url(#gl-${gameKey})`} />
+          <text x="138" y="78" textAnchor="middle" fontSize="42">🐹</text>
+        </g>
+        <path d="M150 8l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#fde68a" className="gz-twinkle" />
+      </g>
+    );
+  }
+  if (gameKey === 'ninja') {
+    return wrap(
+      <g>
+        <g className="gz-float">
+          <circle cx="100" cy="70" r="40" fill="#16a34a" />
+          <circle cx="100" cy="70" r="40" fill={`url(#gl-${gameKey})`} />
+          <path d="M60 70a40 40 0 0 0 80 0z" fill="#fb7185" opacity=".0" />
+        </g>
+        <path d="M40 112L164 22" stroke="#fff" strokeWidth="5" strokeLinecap="round" className="gz-slash" />
+        <path d="M44 116L168 26" stroke="#e5e7eb" strokeWidth="2" strokeLinecap="round" opacity=".7" />
+        <g fill="#fb7185"><circle cx="70" cy="96" r="5" className="gz-twinkle" /><circle cx="132" cy="48" r="4" className="gz-twinkle" /><circle cx="150" cy="96" r="3.5" className="gz-twinkle" /></g>
+        <path d="M100 30c0-10 8-16 18-16" stroke="#166534" strokeWidth="4" fill="none" strokeLinecap="round" />
+      </g>
+    );
+  }
+  return wrap(
+    <g>
+      <circle cx="100" cy="70" r="58" fill="none" stroke="#fff" strokeOpacity=".5" strokeWidth="3" className="gz-ring" />
+      <circle cx="100" cy="70" r="58" fill="none" stroke="#fff" strokeOpacity=".5" strokeWidth="3" className="gz-ring gz-ring2" />
+      <g className="gz-float">
+        <circle cx="100" cy="70" r="42" fill="#ef4444" stroke="#fff" strokeWidth="4" />
+        <circle cx="100" cy="70" r="42" fill={`url(#gl-${gameKey})`} />
+        <path d="M108 36L80 76h18l-8 30 34-44h-19z" fill="#fde047" stroke="#a16207" strokeWidth="2" strokeLinejoin="round" />
+      </g>
+    </g>
+  );
+}
 
 export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   // Modo exclusivo (vista Juegos a pantalla completa): carga -> catálogo -> carga del juego -> juego.
@@ -442,8 +524,9 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   }, []);
 
   // Pantalla completa simulada: bloquea el scroll de la página, oculta barras fijas y se cierra con Escape.
+  const gameFill = exclusive && view === 'game';
   useEffect(() => {
-    if (!pseudoFull) return undefined;
+    if (!pseudoFull && !gameFill) return undefined;
     const root = document.documentElement;
     root.classList.add('games-full');
     const onKey = (e) => { if (e.key === 'Escape') { autoFullRef.current = false; dismissedRef.current = true; setPseudoFull(false); } };
@@ -452,7 +535,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       root.classList.remove('games-full');
       window.removeEventListener('keydown', onKey);
     };
-  }, [pseudoFull]);
+  }, [pseudoFull, gameFill]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -1964,12 +2047,13 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   }, [isMobile, shortLandscape, gamePhase, pseudoFull, isFullscreen]);
   const getContainerHeightClass = () => {
     if (pseudoFull) return 'fixed inset-0 z-[100] w-screen rounded-none border-none';
+    if (gameFill) return 'fixed inset-0 z-[99] w-screen max-w-none rounded-none border-none';
     if (isFullscreen) return 'h-screen w-screen rounded-none border-none max-h-none min-h-screen';
     return '';
   };
   // El alto sigue a la ventana visible (dvh): ni se sale de la pantalla ni deja el tablero diminuto.
   const getContainerStyle = () => {
-    if (pseudoFull) return { height: '100dvh' };
+    if (pseudoFull || gameFill) return { height: '100dvh', touchAction: gamePhase === 'playing' ? 'none' : 'manipulation', overscrollBehavior: 'none' };
     if (isFullscreen) return undefined;
     if (exclusive) return { flex: '1 1 0%', minHeight: 0 };
     if (isMobile) {
@@ -2090,14 +2174,80 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     return <div className="w-full flex flex-wrap justify-between items-center px-1 gap-1.5 z-10 mt-2 shrink-0">{moveBtns}{actionBtns}</div>;
   };
 
+  useEffect(() => {
+    if (!gameFill) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') backToHub(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameFill, activeGame]);
+
+  // Métricas en vivo de la partida (arriba a la derecha): solo leen el estado existente.
+  const getHudItems = () => {
+    const best = highScores[activeGame] || 0;
+    if (activeGame === '2048') return [['Puntos', score], ['Récord', best]];
+    if (activeGame === 'tetris') return [['Puntos', score], ['Nivel', tetrisLevel], ['Líneas', tetrisLines], ...(tetrisCombo > 1 ? [['Combo', `x${tetrisCombo}`]] : [])];
+    if (activeGame === 'memory') return [['Puntos', score], ['Tiempo', formatTime(memStats.time)], ['Movs', memStats.moves]];
+    if (activeGame === 'ninja') return [['Puntos', score], ['Vidas', '❤️'.repeat(Math.max(0, ninjaLives)) || '💀'], ...(ninjaMode === 'arcade' ? [['Tiempo', `${ninjaTimeLeft}s`]] : [])];
+    return [['Récord', best]];
+  };
+
+  const renderGameBar = () => (
+    <div
+      className="absolute top-0 inset-x-0 z-[70] flex items-start justify-between gap-2 px-2 pb-2 pointer-events-none"
+      style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))', paddingLeft: 'max(0.5rem, env(safe-area-inset-left))', paddingRight: 'max(0.5rem, env(safe-area-inset-right))' }}
+    >
+      <button
+        type="button"
+        onClick={backToHub}
+        aria-label="Volver al catálogo de juegos"
+        data-testid="game-exit"
+        className="pointer-events-auto min-h-[44px] min-w-[44px] px-3 rounded-xl bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur text-white font-black text-xs flex items-center gap-1.5 border border-white/25 shadow-lg transition"
+      >
+        <span aria-hidden="true" className="text-base leading-none">←</span> <span>Salir</span>
+      </button>
+      {(gamePhase === 'playing' || gamePhase === 'gameover') && (
+        <div data-testid="game-hud" aria-live="off" className="pointer-events-none flex flex-wrap justify-end gap-1.5 max-w-[70%]">
+          {getHudItems().map(([label, val]) => (
+            <div key={label} className="px-2 py-1 min-w-[52px] rounded-lg bg-black/65 backdrop-blur border border-white/20 text-white text-right leading-tight shadow">
+              <div className="text-[9px] uppercase tracking-wide text-white/75 font-bold">{label}</div>
+              <div className="text-sm font-black tabular-nums">{val}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   const EXCL_CSS = `
     @keyframes gz-bar { from { transform: translateX(-100%); } to { transform: translateX(0); } }
     @keyframes gz-bob { 0%,100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-10px) rotate(4deg); } }
     @keyframes gz-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes gz-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+    @keyframes gz-twinkle { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+    @keyframes gz-ring { from { transform: scale(.7); opacity: .7; } to { transform: scale(1.1); opacity: 0; } }
+    @keyframes gz-slash { 0%,100% { stroke-dasharray: 0 200; } 40%,80% { stroke-dasharray: 200 0; } }
+    .gz-float { animation: gz-float 3.2s ease-in-out infinite; }
+    .gz-twinkle { animation: gz-twinkle 1.8s ease-in-out infinite; }
+    .gz-ring { transform-origin: 100px 70px; animation: gz-ring 2.2s ease-out infinite; }
+    .gz-ring2 { animation-delay: 1.1s; }
+    .gz-slash { animation: gz-slash 2.6s ease-in-out infinite; }
+    .gz-tilt-l { transform-origin: 62px 72px; transform: rotate(-8deg); transition: transform .3s; }
+    .gz-tilt-r { transform-origin: 138px 66px; transform: rotate(7deg); transition: transform .3s; }
+    .gz-card:hover .gz-tilt-l, .gz-card:focus-visible .gz-tilt-l { transform: rotate(-14deg) translateX(-4px); }
+    .gz-card:hover .gz-tilt-r, .gz-card:focus-visible .gz-tilt-r { transform: rotate(13deg) translateX(4px); }
+    .gz-card { transition: transform .2s ease, box-shadow .25s ease; }
+    .gz-card:hover { box-shadow: 0 14px 34px -10px rgba(250,204,21,.45), 0 6px 14px rgba(0,0,0,.25); }
+    .gz-card:focus-visible { outline: 3px solid #facc15; outline-offset: 2px; }
+    .gz-art { transition: transform .3s ease; }
+    .gz-card:hover .gz-art { transform: scale(1.08) rotate(-1.5deg); }
+    .gz-shine { position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); transform: translateX(-120%); pointer-events: none; }
+    .gz-card:hover .gz-shine { transform: translateX(120%); transition: transform .7s ease; }
+    .gz-dots { background-image: radial-gradient(rgba(255,255,255,.22) 1.2px, transparent 1.4px); background-size: 16px 16px; }
     .gz-bar-fill { animation: gz-bar 1s ease-out forwards; }
     .gz-bob { animation: gz-bob 1.1s ease-in-out infinite; }
     .gz-in { animation: gz-in .35s ease-out both; }
-    @media (prefers-reduced-motion: reduce) { .gz-bar-fill, .gz-bob, .gz-in { animation: none; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .gz-bar-fill, .gz-bob, .gz-in, .gz-float, .gz-twinkle, .gz-ring, .gz-slash, .gz-shine { animation: none; transform: none; } .gz-ring { opacity: .3; } .gz-slash { stroke-dasharray: none; } }
   `;
 
   const renderLoadingScreen = () => {
@@ -2110,8 +2260,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
         className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 px-6 text-center rounded-2xl bg-gradient-to-b from-neutral-950 via-neutral-900 to-black text-white gz-in"
       >
         <style>{EXCL_CSS}</style>
-        <div className="gz-bob w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-yellow-400 text-black flex items-center justify-center shadow-[0_0_40px_rgba(250,204,21,.45)]">
-          <Gamepad2 className="w-14 h-14 sm:w-16 sm:h-16" aria-hidden="true" />
+        <div className="gz-bob w-28 h-28 sm:w-32 sm:h-32 rounded-3xl bg-yellow-400 text-black flex items-center justify-center shadow-[0_0_40px_rgba(250,204,21,.45)] overflow-hidden">
+          {target ? <GameArt gameKey={target.key} className={`w-full h-full bg-gradient-to-br ${target.grad}`} /> : <Gamepad2 className="w-14 h-14 sm:w-16 sm:h-16" aria-hidden="true" />}
         </div>
         <div>
           <p className="text-xl sm:text-2xl font-black tracking-tight">{target ? target.title : 'Zona de juegos'}</p>
@@ -2149,10 +2299,13 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
             data-game={g.key}
             onClick={() => openGameFromHub(g.key)}
             aria-label={`Jugar ${g.title}`}
-            className={`group relative min-h-[96px] lg:min-h-[260px] rounded-2xl overflow-hidden border text-left flex flex-col shadow-md hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.98] transition ${i === GAME_CARDS.length - 1 ? 'col-span-2 sm:col-span-1' : ''} ${isLight ? 'bg-white border-gray-200' : 'bg-neutral-950 border-neutral-800'}`}
+            className={`gz-card group relative min-h-[96px] lg:min-h-[260px] rounded-2xl overflow-hidden border text-left flex flex-col shadow-md hover:-translate-y-1 active:scale-[0.97] ${i === GAME_CARDS.length - 1 ? 'col-span-2 sm:col-span-1' : ''} ${isLight ? 'bg-white border-gray-200' : 'bg-neutral-950 border-neutral-800'}`}
           >
-            <div className={`flex-1 min-h-0 bg-gradient-to-br ${g.grad} flex items-center justify-center text-4xl sm:text-5xl lg:text-6xl`} aria-hidden="true">
-              <span className="drop-shadow-lg group-hover:scale-110 transition-transform">{g.icon}</span>
+            <div className={`relative flex-1 min-h-0 overflow-hidden bg-gradient-to-br ${g.grad} flex items-center justify-center p-1`} aria-hidden="true">
+              <div className="absolute inset-0 gz-dots opacity-60" />
+              <div className="absolute -top-8 -left-8 w-28 h-28 rounded-full bg-white/25 blur-2xl" />
+              <GameArt gameKey={g.key} className="gz-art relative h-full w-full max-h-[190px] drop-shadow-[0_6px_10px_rgba(0,0,0,.35)]" />
+              <div className="gz-shine" />
             </div>
             <div className="shrink-0 px-2.5 py-2">
               <p className={`text-[13px] sm:text-sm font-black leading-tight truncate ${isLight ? 'text-gray-900' : 'text-neutral-100'}`}>{g.title}</p>
@@ -2171,21 +2324,6 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       {exclusive && view === 'hub' && renderHub()}
       
       <div className={`${exclusive ? `flex-1 min-h-0 flex flex-col p-1.5 sm:p-3 rounded-2xl ${view !== 'game' ? 'invisible' : ''}` : 'rounded-3xl p-2 sm:p-4 md:p-8'} shadow-xl border ${isLight ? 'bg-white border-purple-200' : 'bg-neutral-900/85 border-neutral-800'}`}>
-        {exclusive && (
-          <div className="shrink-0 flex items-center gap-2 mb-2">
-            <button type="button" onClick={backToHub} aria-label="Volver al catálogo de juegos" className="min-h-[44px] px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-yellow-400 font-black text-xs flex items-center gap-1.5 border border-neutral-700">
-              <span aria-hidden="true">←</span> Catálogo
-            </button>
-            <div className={`min-w-0 flex-1 flex items-center gap-2 font-black text-sm sm:text-base ${isLight ? 'text-gray-900' : 'text-neutral-100'}`}>
-              <span aria-hidden="true">{(GAME_CARDS.find((g) => g.key === activeGame) || {}).icon}</span>
-              <span className="truncate">{GAME_LABELS[activeGame]}</span>
-            </div>
-            <span className="hidden sm:flex items-center gap-2 px-3 min-h-[36px] rounded-full bg-neutral-900 text-yellow-300 text-xs font-black border border-neutral-700">Nv {playerLevel} · 💰 {playerCoins}</span>
-            <button type="button" onClick={() => setShowRank(true)} aria-label="Ver ranking y récords" className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5">
-              <Trophy className="w-4 h-4 text-yellow-300" /> <span className="hidden sm:inline">Ranking</span>
-            </button>
-          </div>
-        )}
         <h2 className={`${exclusive ? 'hidden ' : ''}text-2xl sm:text-3xl font-bold text-center mb-6 flex items-center justify-center gap-2 ${isLight ? 'text-purple-700' : 'text-neutral-100 font-black'}`}>
           <Gamepad2 className="w-8 h-8 text-yellow-400" /> ZONA DE JUEGOS CAPIBARAML
         </h2>
@@ -2248,16 +2386,18 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
             <div 
               ref={gameContainerRef} 
-              data-game-full={pseudoFull ? 'true' : undefined}
+              data-game-full={pseudoFull || gameFill ? 'true' : undefined}
               style={getContainerStyle()}
-              className={`${pseudoFull ? '' : 'relative'} w-full ${getContainerHeightClass()} ${activeGame === 'clicker' ? 'bg-neutral-950' : 'gz-stage'} rounded-2xl border flex items-center justify-center shadow-2xl overflow-hidden ${
+              className={`${pseudoFull || gameFill ? '' : 'relative'} w-full ${getContainerHeightClass()} ${activeGame === 'clicker' ? 'bg-neutral-950' : 'gz-stage'} rounded-2xl border flex items-center justify-center shadow-2xl overflow-hidden ${
                 activeGame === 'clicker' ? getClickerThemeClasses() : ''
               } ${screenRed ? 'ring-4 ring-red-600 animate-pulse' : ''}`}
             >
               <style>{GAMES_CSS}</style>
+              {gameFill && renderGameBar()}
               {/* BOTÓN DE PANTALLA COMPLETA */}
               <button
                 onClick={toggleFullscreen}
+                hidden={gameFill}
                 className={`absolute top-3 right-3 z-[60] p-2 rounded-xl backdrop-blur-sm border shadow-lg transition-all ${activeGame === 'clicker' ? 'bg-black/10 hover:bg-black/20 border-transparent' : 'bg-neutral-800/80 hover:bg-neutral-700 text-yellow-400 border-neutral-700'}`}
                 title={fullActive ? 'Salir de pantalla completa' : 'Pantalla completa'}
                 aria-label={fullActive ? 'Salir de pantalla completa' : 'Pantalla completa'}
@@ -2267,7 +2407,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
               {/* INDICADOR FPS (Clicker) */}
               {activeGame === 'clicker' && clickerSettings.showFps && gamePhase === 'playing' && (
-                <div ref={fpsRef} className="absolute top-4 left-4 text-[10px] font-mono text-green-500 z-50 bg-black/50 px-2 py-1 rounded">0 FPS</div>
+                <div ref={fpsRef} className="absolute top-16 left-3 text-[10px] font-mono text-green-500 z-50 bg-black/50 px-2 py-1 rounded">0 FPS</div>
               )}
               
               {gamePhase === 'menu' && (
@@ -2603,7 +2743,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                     <span className="text-[10px] sm:text-xs font-bold text-neutral-400">{isWon ? '✨ ¡2048 Conseguido! (Infinito)' : 'Combina fichas iguales'}</span>
                     <button onClick={undo2048} className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-yellow-400 rounded-lg flex items-center gap-1 shadow"><RotateCcw size={12} /> Deshacer</button>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5 bg-[#161e31] p-2 sm:p-3 rounded-2xl border-2 border-[#2b3550] shadow-2xl relative z-10 box-border touch-none" style={{ width: board2048, height: board2048 }}>
+                  <div className="grid grid-cols-4 grid-rows-4 gap-1.5 sm:gap-2.5 bg-[#161e31] p-2 sm:p-3 rounded-2xl border-2 border-[#2b3550] shadow-2xl relative z-10 box-border touch-none" style={{ width: board2048, height: board2048 }}>
                     {grid2048.map((row, r) => row.map((val, c) => (
                       <div key={`${r}-${c}-${val}`} style={{ ...tile2048Style(val), fontSize: Math.max(12, Math.floor(board2048 / 4 * (val >= 1000 ? 0.26 : val >= 100 ? 0.31 : 0.4))) }} className={`w-full h-full min-w-0 rounded-xl flex items-center justify-center font-black ${val === 0 ? '' : 'gz-pop gz-cell'}`}>
                         {val !== 0 ? val : ''}
@@ -2958,7 +3098,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
           -webkit-backface-visibility: hidden;
         }
         .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-        html.games-full, html.games-full body { overflow: hidden !important; }
+        html.games-full, html.games-full body { overflow: hidden !important; overscroll-behavior: none !important; }
         html.games-full .fixed:not([data-game-full]), html.games-full .sticky, html.games-full header, html.games-full nav { visibility: hidden !important; }
         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(150,150,150,0.3); border-radius: 10px; }
