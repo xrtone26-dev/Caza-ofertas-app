@@ -402,6 +402,33 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
       document.body.style.overflow = prev;
     };
   }, [showChatWindow]);
+  // Teclado virtual en celular: la ventana sigue la altura visible real (visualViewport).
+  const [vv, setVv] = useState(null);
+  useEffect(() => {
+    if (!showChatWindow) { setVv(null); return undefined; }
+    const v = window.visualViewport;
+    if (!v) return undefined;
+    const touch = (navigator.maxTouchPoints || 0) > 0;
+    const prevOv = document.body.style.overflow;
+    const update = () => {
+      const narrow = window.innerWidth < 640;
+      // Teclado = el viewport visual es mucho más bajo que el de diseño (solo en dispositivos táctiles y sin zoom).
+      const kb = touch && (v.scale || 1) <= 1.01 && window.innerHeight - v.height > 120;
+      if (kb) {
+        document.body.style.overflow = 'hidden';
+        setVv({ kb: true, top: Math.round(v.offsetTop) + 4, h: Math.round(v.height) - 8 });
+      } else if (narrow) {
+        setVv({ kb: false, top: 56, h: Math.round(v.height) - 64 });
+      } else {
+        document.body.style.overflow = prevOv;
+        setVv(null);
+      }
+    };
+    update();
+    v.addEventListener('resize', update);
+    v.addEventListener('scroll', update);
+    return () => { v.removeEventListener('resize', update); v.removeEventListener('scroll', update); };
+  }, [showChatWindow]);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [localCupones, setLocalCupones] = useState([]);
@@ -476,8 +503,8 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
   }, [isMobileDevice]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages, showChatWindow, isTyping]);
+    chatEndRef.current?.scrollIntoView({ behavior: vv && vv.kb ? 'auto' : 'smooth' });
+  }, [chatMessages, showChatWindow, isTyping, vv && vv.h]);
 
   useEffect(() => {
     if (showChatWindow && window.innerWidth < 640) {
@@ -1229,6 +1256,7 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.94 }}
             transition={{ type: 'spring', damping: 24, stiffness: 300 }}
+            style={vv ? { top: `${vv.top}px`, height: `${Math.max(180, vv.h)}px`, bottom: 'auto', maxHeight: 'none' } : undefined}
             className={`fixed inset-x-2 bottom-2 top-[56px] sm:inset-auto sm:right-5 sm:bottom-24 z-[96] w-auto sm:w-[390px] md:w-[410px] sm:max-w-[calc(100vw-2rem)] h-[calc(100dvh-64px)] sm:h-[600px] sm:max-h-[calc(100dvh-7.5rem)] rounded-3xl shadow-2xl border-2 overflow-hidden flex flex-col ${
               isLight
                 ? 'bg-white border-[#E6E6E6] text-gray-800'
@@ -1279,7 +1307,7 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
 
             {/* BARRA DE ACCIONES RÁPIDAS (CHIPS TÁCTILES) */}
             <div
-              className={`px-2.5 py-2 border-b flex flex-wrap gap-1.5 shrink-0 ${
+              className={`${vv && vv.kb && vv.h < 520 ? 'hidden' : 'flex'} px-2.5 py-2 border-b flex-wrap gap-1.5 shrink-0 ${
                 isLight ? 'bg-yellow-50 border-gray-200' : 'bg-neutral-900 border-neutral-800'
               }`}
             >
@@ -1315,7 +1343,7 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
 
             {/* ÁREA DE MENSAJES */}
             <div
-              className={`flex-1 p-3 sm:p-4 overflow-y-auto space-y-3.5 text-xs sm:text-sm whitespace-pre-line ${
+              className={`flex-1 min-h-0 overscroll-contain p-3 sm:p-4 overflow-y-auto space-y-3.5 text-xs sm:text-sm whitespace-pre-line ${
                 isLight ? 'bg-gray-50' : 'bg-neutral-950'
               }`}
             >
