@@ -75,6 +75,7 @@ import {
   useDialogBehavior,
   formatMoney,
 } from './components/ui';
+import { BANKS, resolveBank } from './components/bankCatalog';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 const API = BACKEND_URL;
@@ -526,19 +527,42 @@ function FeatureCube({ isLight, isMobileDevice }) {
 // REELS PLAYER
 // ==========================================
 function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowToast, isLight }) {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [likes, setLikes] = useState({});
-  const [dislikes, setDislikes] = useState({});
-  const [hearts, setHearts] = useState({});
-  const [userReactions, setUserReactions] = useState({});
+  const getInitialIndex = () => {
+    try {
+      const wanted = new URLSearchParams(window.location.search).get('video');
+      const idx = wanted ? (videos || []).findIndex((v) => String(v.id) === wanted) : -1;
+      return idx >= 0 ? idx : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const [currentIndex, setCurrentIndex] = useState(getInitialIndex);
+  const [userReactions, setUserReactions] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('CapiBaraVideoReactions') || '{}'); } catch { return {}; }
+  });
   const [showShareMenu, setShowShareMenu] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
+  const feedRef = useRef(null);
   const iframeRef = useRef(null);
+  const rafRef = useRef(0);
+
+  useEffect(() => {
+    try { localStorage.setItem('CapiBaraVideoReactions', JSON.stringify(userReactions)); } catch { /* sin almacenamiento */ }
+  }, [userReactions]);
 
   useEffect(() => {
     setIsPlaying(true);
+    setShowShareMenu(false);
   }, [currentIndex]);
+
+  // Al abrir con ?video=ID, posiciona el feed en ese video.
+  useEffect(() => {
+    const el = feedRef.current;
+    if (el && currentIndex > 0) el.scrollTop = currentIndex * el.clientHeight;
+  }, []); // solo al montar
+
+  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
   if (!videos || videos.length === 0) {
     return (
@@ -548,86 +572,82 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     );
   }
 
-  const safeIndex = currentIndex >= videos.length ? 0 : currentIndex;
-  const currentVideo = videos[safeIndex] || videos[0];
-  const videoId = currentVideo.id;
+  const total = videos.length;
+  const safeIndex = currentIndex >= total ? 0 : currentIndex;
 
-  const currentLikes = likes[videoId] !== undefined ? likes[videoId] : (currentVideo.likes || 120);
-  const currentDislikes = dislikes[videoId] !== undefined ? dislikes[videoId] : (currentVideo.dislikes || 5);
-  const currentHearts = hearts[videoId] !== undefined ? hearts[videoId] : (currentVideo.hearts || 539);
-  const currentReaction = userReactions[videoId];
-
-  const shareUrl = `${window.location.origin}${window.location.pathname}?video=${videoId}`;
+  const getYouTubeId = (url) => {
+    if (!url) return '';
+    if (url.includes('shorts/')) return url.split('shorts/')[1]?.split('?')[0];
+    if (url.includes('youtu.be/')) return url.split('youtu.be/')[1]?.split('?')[0];
+    if (url.includes('watch?v=')) return url.split('watch?v=')[1]?.split('&')[0];
+    return url;
+  };
 
   const getYouTubeEmbedUrl = (url) => {
-    if (!url) return '';
-    let ytId = '';
-    if (url.includes('shorts/')) {
-      ytId = url.split('shorts/')[1]?.split('?')[0];
-    } else if (url.includes('youtu.be/')) {
-      ytId = url.split('youtu.be/')[1]?.split('?')[0];
-    } else if (url.includes('watch?v=')) {
-      ytId = url.split('watch?v=')[1]?.split('&')[0];
-    } else {
-      ytId = url;
-    }
-    return `https://www.youtube.com/embed/${ytId}?enablejsapi=1&autoplay=${isPlaying ? 1 : 0}&mute=${isMuted ? 1 : 0}&loop=1&playlist=${ytId}&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&iv_load_policy=3`;
+    const ytId = getYouTubeId(url);
+    return `https://www.youtube.com/embed/${ytId}?enablejsapi=1&autoplay=1&mute=${isMuted ? 1 : 0}&loop=1&playlist=${ytId}&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&iv_load_policy=3&playsinline=1`;
+  };
+
+  const postToPlayer = (func) => {
+    const win = iframeRef.current && iframeRef.current.contentWindow;
+    if (win) win.postMessage(JSON.stringify({ event: 'command', func, args: '' }), '*');
   };
 
   const togglePlay = () => {
     const nextState = !isPlaying;
     setIsPlaying(nextState);
-    if (iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({
-          event: 'command',
-          func: nextState ? 'playVideo' : 'pauseVideo',
-          args: ''
-        }),
-        '*'
-      );
-    }
+    postToPlayer(nextState ? 'playVideo' : 'pauseVideo');
   };
 
-  const handleNext = () => {
-    setCurrentIndex((prev) => (prev + 1) % videos.length);
-    setShowShareMenu(false);
+  const toggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    postToPlayer(next ? 'mute' : 'unMute');
   };
 
-  const handlePrev = () => {
-    setCurrentIndex((prev) => (prev - 1 + videos.length) % videos.length);
-    setShowShareMenu(false);
+  const goTo = (index) => {
+    const el = feedRef.current;
+    const target = ((index % total) + total) % total;
+    if (el) el.scrollTo({ top: target * el.clientHeight, behavior: 'smooth' });
+    setCurrentIndex(target);
   };
 
-  const handleReaction = (type) => {
-    const prevRx = userReactions[videoId];
-    let newRx = { ...userReactions };
-    let lDelta = 0, dDelta = 0, hDelta = 0;
-
-    if (prevRx === type) {
-      delete newRx[videoId];
-      if (type === 'like') lDelta = -1;
-      if (type === 'dislike') dDelta = -1;
-      if (type === 'heart') hDelta = -1;
-    } else {
-      if (prevRx === 'like') lDelta = -1;
-      if (prevRx === 'dislike') dDelta = -1;
-      if (prevRx === 'heart') hDelta = -1;
-
-      newRx[videoId] = type;
-      if (type === 'like') lDelta = 1;
-      if (type === 'dislike') dDelta = 1;
-      if (type === 'heart') hDelta = 1;
-    }
-
-    setUserReactions(newRx);
-    setLikes({ ...likes, [videoId]: currentLikes + lDelta });
-    setDislikes({ ...dislikes, [videoId]: currentDislikes + dDelta });
-    setHearts({ ...hearts, [videoId]: currentHearts + hDelta });
+  // Mientras se desliza, calcula qué video ocupa la pantalla (un solo cálculo por frame).
+  const handleScroll = () => {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      const el = feedRef.current;
+      if (!el || !el.clientHeight) return;
+      const idx = Math.min(total - 1, Math.max(0, Math.round(el.scrollTop / el.clientHeight)));
+      setCurrentIndex((prev) => (prev === idx ? prev : idx));
+    });
   };
 
-  const handleShareOption = (platform) => {
-    const text = `¡Mira este producto probado en CapiBara! "${currentVideo.title}":`;
+  const handleKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); goTo(safeIndex + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); goTo(safeIndex - 1); }
+    else if (e.key === ' ' || e.key === 'k') { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'm') { e.preventDefault(); toggleMute(); }
+  };
+
+  const baseCount = (video, type) => {
+    const field = type === 'like' ? 'likes' : type === 'dislike' ? 'dislikes' : 'hearts';
+    return Number(video[field]) || 0;
+  };
+  const countOf = (video, type) => baseCount(video, type) + (userReactions[video.id] === type ? 1 : 0);
+
+  const handleReaction = (video, type) => {
+    setUserReactions((prev) => {
+      const next = { ...prev };
+      if (prev[video.id] === type) delete next[video.id];
+      else next[video.id] = type;
+      return next;
+    });
+  };
+
+  const handleShareOption = (video, platform) => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?video=${video.id}`;
+    const text = `¡Mira este producto probado en CapiBara! "${video.title}":`;
     if (platform === 'whatsapp') {
       window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text + ' ' + shareUrl)}`, '_blank');
     } else if (platform === 'telegram') {
@@ -635,185 +655,230 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     } else if (platform === 'messenger') {
       window.open(`fb-messenger://share/?link=${encodeURIComponent(shareUrl)}`, '_blank');
     } else if (platform === 'copy') {
-      navigator.clipboard.writeText(shareUrl);
+      try { navigator.clipboard.writeText(shareUrl); } catch { /* sin portapapeles */ }
       setToastMessage('🔗 ¡Enlace único copiado al portapapeles!');
       setShowToast(true);
     }
     setShowShareMenu(false);
   };
 
-  const activeImgUrl = currentVideo.imageUrl || currentVideo.image_url;
+  const railBtn = (active, activeCls) =>
+    `w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 flex items-center justify-center transition-all shadow-lg active:scale-90 ${
+      active ? `${activeCls} border-white scale-110` : 'bg-black/60 text-white border-white/30 hover:bg-black/80'
+    }`;
 
   return (
-    <div className="flex flex-col items-center justify-center gap-6 w-full">
-      <div className="flex flex-col md:flex-row items-center justify-center gap-4 w-full">
-        <div className="hidden md:block w-14"></div>
+    <div className="flex items-center justify-center gap-4 w-full" data-testid="video-feed-wrap">
+      <div
+        className="relative w-full max-w-[420px] h-[min(calc(100dvh-230px),760px)] min-h-[440px] rounded-3xl overflow-hidden border-4 border-black bg-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]"
+      >
+        <div
+          ref={feedRef}
+          onScroll={handleScroll}
+          onKeyDown={handleKeyDown}
+          tabIndex={0}
+          role="region"
+          aria-roledescription="carrusel vertical"
+          aria-label={`Videos, ${safeIndex + 1} de ${total}. Desliza hacia arriba o abajo para cambiar.`}
+          data-testid="video-feed"
+          className="h-full w-full overflow-y-scroll snap-y snap-mandatory overscroll-contain focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
+        >
+          {videos.map((video, i) => {
+            const isActive = i === safeIndex;
+            const rx = userReactions[video.id];
+            const ytId = getYouTubeId(video.url);
+            const poster = video.imageUrl || video.image_url || (ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : '');
+            const buyImg = video.imageUrl || video.image_url;
+            return (
+              <section
+                key={video.id || i}
+                data-testid="video-slide"
+                data-active={isActive ? 'true' : 'false'}
+                aria-label={video.title}
+                className="relative h-full w-full snap-start snap-always overflow-hidden bg-black select-none"
+                style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always' }}
+              >
+                {/* Video (solo el activo carga el reproductor) */}
+                <div className="absolute inset-0 overflow-hidden bg-black">
+                  {poster && <img src={poster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-70" loading="lazy" />}
+                  {isActive && (
+                    <iframe
+                      ref={iframeRef}
+                      src={getYouTubeEmbedUrl(video.url)}
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[320%] h-[100%] min-w-full border-0 pointer-events-none"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      title={video.title}
+                    />
+                  )}
+                </div>
 
-        <div className="relative w-full max-w-[280px] sm:max-w-sm h-[460px] sm:h-[520px] bg-black rounded-3xl overflow-hidden border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex flex-col select-none">
-          <div className="absolute inset-0 w-full h-full overflow-hidden bg-black pointer-events-none">
-            <iframe
-              ref={iframeRef}
-              src={getYouTubeEmbedUrl(currentVideo.url)}
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[200%] h-[200%] border-0 pointer-events-none"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              title={currentVideo.title}
-            />
-          </div>
-          <div className="absolute inset-0 z-10 pointer-events-none" />
+                {/* Toque en el video = pausar / reproducir */}
+                <button
+                  type="button"
+                  onClick={isActive ? togglePlay : () => goTo(i)}
+                  aria-label={isActive ? (isPlaying ? 'Pausar video' : 'Reproducir video') : 'Ver este video'}
+                  data-testid="video-tap"
+                  className="absolute inset-0 z-10 w-full h-full cursor-pointer"
+                >
+                  {isActive && !isPlaying && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                      <span className="w-20 h-20 rounded-full bg-black/60 border-2 border-white/60 flex items-center justify-center">
+                        <Play size={36} className="text-white ml-1" />
+                      </span>
+                    </span>
+                  )}
+                </button>
 
-          <div className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex flex-col items-center gap-2.5 sm:gap-3 z-30 pointer-events-auto">
+                {/* Degradado inferior + info */}
+                <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-24 pb-4 pl-4 pr-[4.5rem]">
+                  <div className="flex items-center gap-2 mb-1">
+                    <div className="w-7 h-7 rounded-full bg-yellow-400 text-black font-black flex items-center justify-center text-xs border-2 border-white">
+                      {video.author ? video.author.charAt(0) : 'C'}
+                    </div>
+                    <span className="text-xs font-bold text-white">@{video.author || 'CapiBara'}</span>
+                  </div>
+                  <p className="text-sm font-bold text-white line-clamp-2 mb-2">{video.title}</p>
+                  {video.buyUrl ? (
+                    <a
+                      href={video.buyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pointer-events-auto inline-flex items-center gap-2 bg-[#FFEA00] hover:bg-yellow-300 text-black border-2 border-black rounded-full py-2 pl-3 pr-2 font-black text-xs uppercase tracking-tight min-h-[44px]"
+                    >
+                      <ShoppingCart size={16} className="shrink-0" />
+                      Comprar producto
+                      <span className="w-8 h-8 bg-white rounded-full border border-black overflow-hidden flex items-center justify-center shrink-0">
+                        {buyImg ? <img src={buyImg} alt="" className="w-full h-full object-cover" /> : <Package size={16} />}
+                      </span>
+                    </a>
+                  ) : (
+                    <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-neutral-300 bg-black/50 px-3 py-1.5 rounded-full">
+                      Sin enlace de compra
+                    </span>
+                  )}
+                </div>
+
+                {/* Controles de la derecha (estilo TikTok) */}
+                <div className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2.5 sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleReaction(video, 'heart')}
+                    aria-pressed={rx === 'heart'}
+                    aria-label={`Me encanta (${countOf(video, 'heart')})`}
+                    data-testid="video-heart"
+                    className="flex flex-col items-center gap-0.5"
+                  >
+                    <span className={railBtn(rx === 'heart', 'bg-pink-500 text-white')}>
+                      <Heart size={22} className={rx === 'heart' ? 'fill-current' : ''} />
+                    </span>
+                    <span className="text-[11px] font-black text-white drop-shadow" aria-live="polite" data-testid="video-heart-count">{countOf(video, 'heart')}</span>
+                    <span className="sr-only">Me encanta</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleReaction(video, 'like')}
+                    aria-pressed={rx === 'like'}
+                    aria-label={`Me gusta (${countOf(video, 'like')})`}
+                    data-testid="video-like"
+                    className="flex flex-col items-center gap-0.5"
+                  >
+                    <span className={railBtn(rx === 'like', 'bg-blue-500 text-white')}>
+                      <ThumbsUp size={22} className={rx === 'like' ? 'fill-current' : ''} />
+                    </span>
+                    <span className="text-[11px] font-black text-white drop-shadow" aria-live="polite" data-testid="video-like-count">{countOf(video, 'like')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleReaction(video, 'dislike')}
+                    aria-pressed={rx === 'dislike'}
+                    aria-label={`No me gusta (${countOf(video, 'dislike')})`}
+                    data-testid="video-dislike"
+                    className="flex flex-col items-center gap-0.5"
+                  >
+                    <span className={railBtn(rx === 'dislike', 'bg-red-500 text-white')}>
+                      <ThumbsDown size={22} className={rx === 'dislike' ? 'fill-current' : ''} />
+                    </span>
+                    <span className="text-[11px] font-black text-white drop-shadow" aria-live="polite" data-testid="video-dislike-count">{countOf(video, 'dislike')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowShareMenu((v) => !v)}
+                    aria-label="Compartir"
+                    className="flex flex-col items-center gap-0.5"
+                  >
+                    <span className={railBtn(false, '')}><Share2 size={22} /></span>
+                    <span className="text-[11px] font-black text-white drop-shadow">Compartir</span>
+                  </button>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+
+        {/* Controles fijos: sonido, pausa y posición */}
+        <div className="absolute top-3 left-3 right-3 z-40 flex items-start justify-between pointer-events-none">
+          <span className="px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-bold border border-white/20" data-testid="video-counter">
+            {safeIndex + 1} / {total}
+          </span>
+          <div className="flex items-center gap-2 pointer-events-auto">
             <button
-              onClick={() => setIsMuted(!isMuted)}
-              className={`p-2 sm:p-2.5 rounded-full border-2 border-black transition-all shadow-lg ${!isMuted ? 'bg-yellow-400 text-black scale-110 font-black' : 'bg-black/70 text-white hover:bg-black'}`}
-              title={isMuted ? "Activar audio" : "Silenciar"}
+              type="button"
+              onClick={toggleMute}
+              aria-pressed={!isMuted}
+              data-testid="video-mute"
+              className={`min-h-[44px] px-3 rounded-full border-2 text-xs font-black flex items-center gap-1.5 transition-all ${!isMuted ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
             >
               {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              {isMuted ? 'Activar sonido' : 'Sonido activo'}
             </button>
-
             <button
+              type="button"
               onClick={togglePlay}
-              className={`p-2 sm:p-2.5 rounded-full border-2 border-black transition-all shadow-lg ${!isPlaying ? 'bg-yellow-400 text-black scale-110 font-black' : 'bg-black/70 text-white hover:bg-black'}`}
-              title={isPlaying ? "Pausar video" : "Reproducir video"}
+              aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+              data-testid="video-playpause"
+              className={`w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all ${!isPlaying ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
             >
               {isPlaying ? <Pause size={18} /> : <Play size={18} />}
             </button>
-
-            <button
-              onClick={() => handleReaction('heart')}
-              className={`p-2 sm:p-2.5 rounded-full border-2 border-black transition-all shadow-lg ${currentReaction === 'heart' ? 'bg-pink-500 text-white scale-110' : 'bg-black/70 text-white hover:bg-black'}`}
-              title="Me encanta"
-            >
-              <Heart size={18} className={currentReaction === 'heart' ? 'fill-current' : ''} />
-              <span className="text-[10px] font-black block mt-0.5">{currentHearts}</span>
-            </button>
-
-            <button
-              onClick={() => handleReaction('like')}
-              className={`p-2 sm:p-2.5 rounded-full border-2 border-black transition-all shadow-lg ${currentReaction === 'like' ? 'bg-blue-500 text-white scale-110' : 'bg-black/70 text-white hover:bg-black'}`}
-              title="Me gusta"
-            >
-              <ThumbsUp size={18} />
-              <span className="text-[10px] font-black block mt-0.5">{currentLikes}</span>
-            </button>
-
-            <button
-              onClick={() => handleReaction('dislike')}
-              className={`p-2 sm:p-2.5 rounded-full border-2 border-black transition-all shadow-lg ${currentReaction === 'dislike' ? 'bg-red-500 text-white scale-110' : 'bg-black/70 text-white hover:bg-red-900'}`}
-              title="No me gusta"
-            >
-              <ThumbsDown size={18} />
-              <span className="text-[10px] font-black block mt-0.5">{currentDislikes}</span>
-            </button>
-
-            <button
-              onClick={() => setShowShareMenu(!showShareMenu)}
-              className="p-2 sm:p-2.5 rounded-full bg-black/70 text-white border-2 border-black hover:bg-black hover:scale-110 transition-all shadow-lg"
-              title="Compartir"
-            >
-              <Share2 size={18} />
-            </button>
           </div>
-
-          {showShareMenu && (
-            <div className="absolute inset-0 bg-black/95 z-40 flex flex-col items-center justify-center p-6 rounded-3xl animate-fadeIn pointer-events-auto">
-              <h4 className="text-yellow-400 font-black text-sm uppercase mb-4 tracking-wider">Compartir este video</h4>
-              <div className="flex flex-col gap-2.5 w-full max-w-[180px]">
-                <button 
-                  onClick={() => handleShareOption('whatsapp')} 
-                  className="flex items-center justify-center gap-2 bg-[#16803f] text-white py-2.5 px-4 rounded-xl font-bold text-xs hover:scale-105 transition-transform border border-black shadow-md"
-                >
-                  <span>💬 WhatsApp</span>
-                </button>
-                <button 
-                  onClick={() => handleShareOption('telegram')} 
-                  className="flex items-center justify-center gap-2 bg-[#229ED9] text-white py-2.5 px-4 rounded-xl font-bold text-xs hover:scale-105 transition-transform border border-black shadow-md"
-                >
-                  <span>✈️ Telegram</span>
-                </button>
-                <button 
-                  onClick={() => handleShareOption('messenger')} 
-                  className="flex items-center justify-center gap-2 bg-[#00B2FF] text-white py-2.5 px-4 rounded-xl font-bold text-xs hover:scale-105 transition-transform border border-black shadow-md"
-                >
-                  <span>💬 Messenger</span>
-                </button>
-                <button 
-                  onClick={() => handleShareOption('copy')} 
-                  className="flex items-center justify-center gap-2 bg-yellow-400 text-black py-2.5 px-4 rounded-xl font-black text-xs hover:scale-105 transition-transform border border-black shadow-md"
-                >
-                  <span>🔗 Copiar Link</span>
-                </button>
-              </div>
-              <button 
-                onClick={() => setShowShareMenu(false)} 
-                className="mt-4 text-neutral-400 hover:text-white text-xs font-bold uppercase tracking-wider"
-              >
-                Cancelar
-              </button>
-            </div>
-          )}
         </div>
 
-        <div className="flex flex-row md:flex-col gap-4 mt-2 md:mt-0">
-          <button
-            onClick={handlePrev}
-            className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-yellow-400 text-black border-4 border-black flex items-center justify-center hover:scale-110 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] font-black"
-            title="Video Anterior"
-          >
-            <ChevronUp size={24} className="md:w-7 md:h-7" />
-          </button>
-          <button
-            onClick={handleNext}
-            className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-yellow-400 text-black border-4 border-black flex items-center justify-center hover:scale-110 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] font-black"
-            title="Siguiente Video"
-          >
-            <ChevronDown size={24} className="md:w-7 md:h-7" />
-          </button>
-        </div>
-      </div>
-
-      <div className="w-full max-w-sm flex flex-col gap-3">
-        <div className="flex flex-col gap-1 px-1">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-yellow-400 text-black font-black flex items-center justify-center text-xs border-2 border-black">
-              {currentVideo.author ? currentVideo.author.charAt(0) : 'C'}
+        {showShareMenu && (
+          <div className="absolute inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-6 animate-fadeIn">
+            <h4 className="text-yellow-400 font-black text-sm uppercase mb-4 tracking-wider">Compartir este video</h4>
+            <div className="flex flex-col gap-2.5 w-full max-w-[200px]">
+              <button type="button" onClick={() => handleShareOption(videos[safeIndex], 'whatsapp')} className="min-h-[44px] flex items-center justify-center gap-2 bg-[#16803f] text-white py-2.5 px-4 rounded-xl font-bold text-xs border border-black">💬 WhatsApp</button>
+              <button type="button" onClick={() => handleShareOption(videos[safeIndex], 'telegram')} className="min-h-[44px] flex items-center justify-center gap-2 bg-[#229ED9] text-white py-2.5 px-4 rounded-xl font-bold text-xs border border-black">✈️ Telegram</button>
+              <button type="button" onClick={() => handleShareOption(videos[safeIndex], 'messenger')} className="min-h-[44px] flex items-center justify-center gap-2 bg-[#00B2FF] text-white py-2.5 px-4 rounded-xl font-bold text-xs border border-black">💬 Messenger</button>
+              <button type="button" onClick={() => handleShareOption(videos[safeIndex], 'copy')} className="min-h-[44px] flex items-center justify-center gap-2 bg-yellow-400 text-black py-2.5 px-4 rounded-xl font-black text-xs border border-black">🔗 Copiar Link</button>
             </div>
-            <span className={`text-xs font-bold ${isLight ? 'text-purple-700' : 'text-cyan-400'}`}>@{currentVideo.author || 'CapiBara'}</span>
-          </div>
-          <p className={`text-sm font-black drop-shadow-md line-clamp-1 ${isLight ? 'text-purple-900' : 'text-cyan-400'}`}>{currentVideo.title}</p>
-        </div>
-
-        {currentVideo.buyUrl ? (
-          <a
-            href={currentVideo.buyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full bg-[#FFEA00] hover:bg-yellow-300 text-black border-4 border-black rounded-2xl py-3 px-4 flex items-center justify-between gap-3 transition-transform hover:scale-[1.02] shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ShoppingCart size={22} className="flex-shrink-0" />
-              <div className="flex flex-col text-left min-w-0">
-                <span className="font-black text-xs md:text-sm uppercase tracking-tight leading-tight">COMPRAR PRODUCTO 🛒</span>
-              </div>
-            </div>
-
-            <div className="w-16 h-14 bg-white rounded-xl border-2 border-black overflow-hidden flex-shrink-0 shadow-md flex items-center justify-center">
-              {activeImgUrl ? (
-                <img
-                  src={activeImgUrl}
-                  alt={currentVideo.title}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Package size={26} className="text-black" />
-              )}
-            </div>
-          </a>
-        ) : (
-          <div className="w-full bg-neutral-800 text-neutral-400 border-2 border-neutral-700 rounded-2xl py-3 px-6 text-center text-xs font-bold uppercase tracking-wider">
-            Sin enlace de compra asignado para este producto
+            <button type="button" onClick={() => setShowShareMenu(false)} className="mt-4 min-h-[44px] px-4 text-neutral-300 hover:text-white text-xs font-bold uppercase tracking-wider">Cancelar</button>
           </div>
         )}
+      </div>
+
+      {/* Flechas (escritorio) */}
+      <div className="hidden md:flex flex-col gap-4">
+        <button
+          type="button"
+          onClick={() => goTo(safeIndex - 1)}
+          className="w-14 h-14 rounded-full bg-yellow-400 text-black border-4 border-black flex items-center justify-center hover:scale-110 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
+          title="Video anterior"
+          aria-label="Video anterior"
+        >
+          <ChevronUp size={28} />
+        </button>
+        <button
+          type="button"
+          onClick={() => goTo(safeIndex + 1)}
+          className="w-14 h-14 rounded-full bg-yellow-400 text-black border-4 border-black flex items-center justify-center hover:scale-110 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
+          title="Siguiente video"
+          aria-label="Siguiente video"
+        >
+          <ChevronDown size={28} />
+        </button>
       </div>
     </div>
   );
@@ -872,15 +937,15 @@ function CountdownTimer({ expiresAt }) {
 const TEAM_STEPS = [
   {
     title: 'Qué hace un colaborador',
-    body: 'Un colaborador (o promotor) de CapiBaraML recomienda a su comunidad ofertas, cupones y novedades de Mercado Libre que nuestro equipo ya revisó. Tú pones la confianza de tu audiencia: grupos de WhatsApp o Telegram, redes sociales, familia y amigos. Nosotros ponemos el catálogo verificado.',
+    body: 'Un colaborador busca y elige por su cuenta las mejores ofertas de los productos que quiere publicar. Tú decides tu enfoque: puedes especializarte en un nicho (tecnología, hogar, moda, bebés, deportes…) o promocionar todo el catálogo de la plataforma. Tú pones el criterio y la confianza de tu comunidad: grupos de WhatsApp o Telegram, redes sociales, familia y amigos.',
   },
   {
-    title: 'Cómo compartes y tu día a día',
-    body: 'Cada día eliges las ofertas y cupones que mejor le sirvan a tu comunidad, los compartes con tu propio enlace y tu propio estilo, y respondes dudas sencillas (cómo canjear un cupón, qué banco aplica). Solo se comparte información real y vigente: nada de precios inventados ni promesas falsas. Con 20 a 30 minutos al día puedes mantener tu canal activo.',
+    title: 'Qué puedes y qué no puedes promocionar',
+    body: 'Puedes publicar cualquier producto nuevo de Mercado Libre, siempre que no sea usado, reacondicionado ni bebida alcohólica: esas categorías no generan comisión en Mercado Libre. Comparte solo información real y vigente (precio, cupón, condiciones), con tu propio enlace y tu propio estilo. Con 20 a 30 minutos al día puedes mantener tu canal activo.',
   },
   {
     title: 'Comisiones y resultados, con transparencia',
-    body: 'Las comisiones vienen del programa de afiliados de Mercado Libre y se generan cuando una compra se concreta desde tu enlace. No existe un ingreso fijo ni garantizado: tus resultados dependen del tamaño y la confianza de tu comunidad, de la temporada y de los términos vigentes del programa. Te explicamos todo con detalle por WhatsApp antes de empezar.',
+    body: 'Las comisiones vienen del programa de afiliados de Mercado Libre y se generan cuando una compra se concreta desde tu enlace. No existe un ingreso fijo ni garantizado: tus resultados dependen del tamaño y la confianza de tu comunidad, de las ofertas que elijas, de la temporada y de los términos vigentes del programa. Te explicamos todo con detalle por WhatsApp antes de empezar.',
   },
 ];
 
@@ -971,7 +1036,7 @@ function renderWorkWithUsSection(isLight) {
             <p className={`text-xs sm:text-sm font-medium leading-relaxed mb-6 ${
               isLight ? 'text-gray-600' : 'text-neutral-300'
             }`}>
-              Únete como colaborador de CapiBaraML y comparte con tu comunidad ofertas, cupones y novedades verificadas de Mercado Libre. Te acompañamos desde el primer día y, cuando una compra se concreta desde tu enlace, puedes ganar una comisión. Sin ingresos garantizados: aquí te explicamos cómo funciona antes de que decidas.
+              Únete como colaborador de CapiBaraML: tú buscas y eliges las mejores ofertas de los productos que quieras publicar, ya sea en un nicho o con todo el catálogo de la plataforma (excepto artículos usados, reacondicionados o bebidas alcohólicas, que no generan comisión). Cuando una compra se concreta desde tu enlace, puedes ganar una comisión. Sin ingresos garantizados: aquí te explicamos cómo funciona antes de que decidas.
             </p>
 
             <WorkWithUsTutorial isLight={isLight} whatsappUrl="https://wa.me/523312229710?text=Hola,%20quiero%20postularme%20para%20unirme%20al%20equipo%20y%20ganar%20dinero%20con%20CapiBaraML" />
@@ -1813,7 +1878,7 @@ function App() {
     });
   }, [activeCupones, couponSearchTerm]);
 
-  const filteredCuponesBancarios = useMemo(() => {
+  const filteredCuponesBancariosByAmount = useMemo(() => {
     const term = bancarioSearchTerm.trim();
     if (!term) return activeCuponesBancarios;
 
@@ -1844,6 +1909,17 @@ function App() {
       return titleMatch || descMatch || codeMatch;
     });
   }, [activeCuponesBancarios, bancarioSearchTerm]);
+
+  // Filtro por banco (select). Solo ofrece los bancos que tienen promociones activas.
+  const [bankFilter, setBankFilter] = useState('');
+  const banksWithPromos = useMemo(() => {
+    const ids = new Set(activeCuponesBancarios.map((c) => resolveBank(c).id));
+    return BANKS.filter((b) => ids.has(b.id));
+  }, [activeCuponesBancarios]);
+  const filteredCuponesBancarios = useMemo(
+    () => (bankFilter ? filteredCuponesBancariosByAmount.filter((c) => resolveBank(c).id === bankFilter) : filteredCuponesBancariosByAmount),
+    [filteredCuponesBancariosByAmount, bankFilter]
+  );
 
   const isLight = themeMode === 'light';
 
@@ -2003,7 +2079,7 @@ function App() {
                 <CouponCard
                   cupon={cupon}
                   variant={variant}
-                  bank={variant === 'bank' ? getBankInfo(cupon.title) : undefined}
+                  bank={variant === 'bank' ? resolveBank(cupon) : undefined}
                   gradientClass={gradients[idx % gradients.length]}
                   isLight={isLight}
                   expiryBadge={<CountdownTimer expiresAt={cupon.expires_at} />}
@@ -2125,6 +2201,24 @@ function App() {
             onClear={() => setBancarioSearchTerm('')}
             isLight={isLight}
           />
+        )}
+
+        {banksWithPromos.length > 1 && (
+          <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-2">
+            <label htmlFor="bank-filter" className={`text-sm font-semibold ${isLight ? 'text-[#333333]' : 'text-neutral-100'}`}>Banco</label>
+            <select
+              id="bank-filter"
+              data-testid="bank-filter"
+              value={bankFilter}
+              onChange={(e) => setBankFilter(e.target.value)}
+              className={`min-h-[44px] w-full sm:w-72 px-3 rounded-md border text-sm ${isLight ? 'bg-white border-gray-300 text-gray-800' : 'bg-neutral-900 border-neutral-700 text-neutral-100'}`}
+            >
+              <option value="">Todos los bancos</option>
+              {banksWithPromos.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </div>
         )}
 
         {filteredCuponesBancarios.length === 0 ? (
@@ -2829,7 +2923,7 @@ function App() {
           <p className={`text-sm md:text-base max-w-xl mx-auto font-medium ${
             isLight ? 'text-gray-600' : 'text-neutral-400'
           }`}>
-            Mira cómo funciona cada producto y cómpralo con el botón amarillo debajo del video. Usa las flechas para cambiar de video.
+            Desliza hacia arriba o abajo para ver el siguiente video, toca para pausar y activa el sonido cuando quieras. Compra el producto con el botón amarillo.
           </p>
         </div>
         <YoutubeReelsPlayer 
@@ -3624,7 +3718,12 @@ function App() {
         <>
           {!isGamesView && renderBreadcrumb()}
           <main id="vista" className={isGamesView ? 'flex-1 min-h-0 flex flex-col pt-1 pb-1' : 'relative z-20 pt-1'}>
-            {route.section === 'cupones' && renderCuponesSection()}
+            {route.section === 'cupones' && (
+              <>
+                {renderCuponesSection()}
+                {renderCuponesBancariosSection()}
+              </>
+            )}
             {route.section === 'bancarios' && renderCuponesBancariosSection()}
             {route.section === 'productos' && renderProductosSection()}
             {route.section === 'juegos' && renderGamesSection()}
