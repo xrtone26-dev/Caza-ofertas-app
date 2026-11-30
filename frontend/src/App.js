@@ -5,6 +5,7 @@ import {
   Tag,
   Search,
   X,
+  ArrowLeft,
   Lock,
   ChevronLeft,
   SlidersHorizontal,
@@ -61,6 +62,7 @@ import {
   FaTiktok
 } from "react-icons/fa";
 import axios from 'axios';
+import { createPortal } from 'react-dom';
 import useEmblaCarousel from 'embla-carousel-react';
 import { ML_CATEGORIES, classifyProduct, getCategoryById } from './utils/categories';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -84,6 +86,10 @@ import { SOCIAL_LINKS } from './siteConfig';
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 const API = BACKEND_URL;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+// El backend conserva los productos 30 días (índice TTL en created_at) y es quien decide qué se sirve.
+// El catálogo usa la misma ventana; antes ocultaba todo lo mayor a 7 días y quedaba vacío
+// mientras el chatbot (que pedía /products sin ese filtro) sí mostraba ofertas.
+const PRODUCT_VISIBLE_MS = 30 * 24 * 60 * 60 * 1000;
 // Cada cuánto se refresca el catálogo mientras la pestaña está visible.
 // Antes eran 30 s (≈190 KB comprimidos por petición); el backend ya cachea 60 s.
 const CATALOG_REFRESH_MS = 5 * 60 * 1000;
@@ -292,20 +298,16 @@ const isProductFresh = (product) => {
   if (!product) return false;
   if (product.active === false) return false;
 
-  const rawDate =
-    product.created_at ||
-    product.createdAt ||
-    product.updated_at ||
-    product.updatedAt ||
-    product.date ||
-    product.fecha;
+  // Se toma la fecha MÁS RECIENTE disponible (un producto que el bot actualiza hoy sigue vigente).
+  const times = [
+    product.updated_at, product.updatedAt, product.created_at, product.createdAt, product.date, product.fecha,
+  ]
+    .map((v) => (v ? new Date(v).getTime() : NaN))
+    .filter((t) => !isNaN(t));
 
-  if (!rawDate) return true;
+  if (times.length === 0) return true;
 
-  const publishedTime = new Date(rawDate).getTime();
-  if (isNaN(publishedTime)) return true;
-
-  return Date.now() - publishedTime <= SEVEN_DAYS_MS;
+  return Date.now() - Math.max(...times) <= PRODUCT_VISIBLE_MS;
 };
 
 const getRemainingDays = (product) => {
@@ -530,7 +532,7 @@ function FeatureCube({ isLight, isMobileDevice }) {
 // ==========================================
 // REELS PLAYER
 // ==========================================
-function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowToast, isLight }) {
+function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowToast, isLight, immersive = false, onExit }) {
   const getInitialIndex = () => {
     try {
       const wanted = new URLSearchParams(window.location.search).get('video');
@@ -563,6 +565,13 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
   }, []); // solo al montar
 
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+
+  useEffect(() => {
+    if (!immersive || !onExit) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onExit(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [immersive, onExit]);
 
   if (!videos || videos.length === 0) {
     return (
@@ -667,10 +676,17 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
       active ? `${activeCls} border-white scale-110` : 'bg-black/60 text-white border-white/30 hover:bg-black/80'
     }`;
 
-  return (
-    <div className="flex items-center justify-center gap-4 w-full" data-testid="video-feed-wrap">
+  const content = (
+    <div
+      className={immersive ? 'fixed inset-0 z-[90] bg-neutral-950 flex items-center justify-center [@media(min-width:768px)_and_(min-height:600px)]:gap-6' : 'flex items-center justify-center gap-4 w-full'}
+      data-testid={immersive ? 'video-fullscreen' : 'video-feed-wrap'}
+      role={immersive ? 'dialog' : undefined}
+      aria-label={immersive ? 'Videos' : undefined}
+    >
       <div
-        className="relative w-full max-w-[420px] h-[min(calc(100dvh-230px),760px)] min-h-[440px] rounded-3xl overflow-hidden border-4 border-black bg-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]"
+        className={immersive
+          ? 'relative h-[100dvh] w-[100vw] [@media(min-width:768px)_and_(min-height:600px)]:w-auto [@media(min-width:768px)_and_(min-height:600px)]:aspect-[9/16] [@media(min-width:768px)_and_(min-height:600px)]:max-w-[100vw] bg-black overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:shadow-[0_0_60px_rgba(0,0,0,0.8)]'
+          : 'relative w-full max-w-[420px] h-[min(calc(100dvh-230px),760px)] min-h-[440px] rounded-3xl overflow-hidden border-4 border-black bg-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]'}
       >
         <div
           ref={feedRef}
@@ -732,7 +748,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                 </button>
 
                 {/* Degradado inferior + info */}
-                <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-24 pb-4 pl-4 pr-[4.5rem]">
+                <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-24 pb-[calc(1rem+env(safe-area-inset-bottom))] pl-4 pr-[4.5rem]">
                   <div className="flex items-center gap-2 mb-1">
                     <div className="w-7 h-7 rounded-full bg-yellow-400 text-black font-black flex items-center justify-center text-xs border-2 border-white">
                       {video.author ? video.author.charAt(0) : 'C'}
@@ -818,10 +834,23 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
         </div>
 
         {/* Controles fijos: sonido, pausa y posición */}
-        <div className="absolute top-3 left-3 right-3 z-40 flex items-start justify-between pointer-events-none">
-          <span className="px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-bold border border-white/20" data-testid="video-counter">
-            {safeIndex + 1} / {total}
-          </span>
+        <div className="absolute top-3 left-3 right-3 z-40 flex items-start justify-between pointer-events-none" style={immersive ? { paddingTop: 'env(safe-area-inset-top)' } : undefined}>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            {immersive && onExit && (
+              <button
+                type="button"
+                onClick={onExit}
+                aria-label="Salir de videos"
+                data-testid="video-exit"
+                className="min-h-[44px] pl-2.5 pr-3.5 rounded-full bg-black/70 text-white border-2 border-white/40 hover:bg-black flex items-center gap-1.5 text-xs font-black"
+              >
+                <ArrowLeft size={18} /> Salir
+              </button>
+            )}
+            <span className="px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-bold border border-white/20" data-testid="video-counter">
+              {safeIndex + 1} / {total}
+            </span>
+          </div>
           <div className="flex items-center gap-2 pointer-events-auto">
             <button
               type="button"
@@ -860,7 +889,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
       </div>
 
       {/* Flechas (escritorio) */}
-      <div className="hidden md:flex flex-col gap-4">
+      <div className="hidden [@media(min-width:768px)_and_(min-height:600px)]:flex flex-col gap-4">
         <button
           type="button"
           onClick={() => goTo(safeIndex - 1)}
@@ -882,6 +911,9 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
       </div>
     </div>
   );
+
+  // Pantalla completa: se monta en <body> para quedar por encima del encabezado y la barra inferior.
+  return immersive && typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
 
 // ==========================================
@@ -1735,7 +1767,10 @@ function App() {
         timeout: 60000,
       });
       const allProducts = Array.isArray(response.data) ? response.data : [];
-      setProducts(allProducts.filter(isProductFresh));
+      const visible = allProducts.filter(isProductFresh);
+      // Red de seguridad: si el filtro de fechas deja todo vacío pero el servidor sí envió productos activos,
+      // se muestran esos (el servidor ya aplica su propia vigencia) en lugar de "Estamos cazando nuevas ofertas".
+      setProducts(visible.length > 0 ? visible : allProducts.filter((p) => p && p.active !== false));
       setProductsStatus('ready');
     } catch (error) {
       // Si ya había datos, se conservan; solo se marca error si no hay nada que mostrar.
@@ -1904,7 +1939,7 @@ function App() {
 
   const exclusiveProducts = useMemo(() => {
     return products.filter(p => {
-      if (!isProductFresh(p)) return false;
+      if (!p || p.active === false) return false; // la vigencia ya se aplicó al cargar (loadPublicProducts)
       const pId = getSafeId(p) || p.title;
       const isManual = manualExclusives.includes(pId);
       if (isManual) return true;
@@ -1925,7 +1960,7 @@ function App() {
   const regularProducts = useMemo(() => {
     const exclusiveIds = new Set(exclusiveProducts.map(p => getSafeId(p) || p.title));
     return products.filter(p => {
-      if (!isProductFresh(p)) return false;
+      if (!p || p.active === false) return false; // la vigencia ya se aplicó al cargar (loadPublicProducts)
       const pId = getSafeId(p) || p.title;
       return !exclusiveIds.has(pId) && !p.is_promo_card;
     });
@@ -2007,13 +2042,14 @@ function App() {
   };
 
   const isGamesView = route.section === 'juegos';
+  const isVideosView = route.section === 'reels';
   const mainBgClass = `${isLight
     ? 'min-h-screen bg-[#EBEBEB] text-gray-800 relative overflow-x-clip font-sans'
     : 'min-h-screen bg-neutral-950 text-neutral-100 relative overflow-x-clip font-sans'}${isMobileDevice ? ' pb-[72px]' : ''}${isGamesView ? ' h-[100dvh] max-h-[100dvh] !min-h-0 overflow-hidden flex flex-col' : ''}`;
 
   // Vista Juegos exclusiva (y pantalla de mantenimiento): la página no hace scroll.
   useEffect(() => {
-    if (!isGamesView && !showMaintenanceCover) return undefined;
+    if (!isGamesView && !isVideosView && !showMaintenanceCover) return undefined;
     const html = document.documentElement;
     const body = document.body;
     const prev = { h: html.style.overflow, b: body.style.overflow };
@@ -2021,7 +2057,7 @@ function App() {
     body.style.overflow = 'hidden';
     if (isGamesView) window.scrollTo(0, 0);
     return () => { html.style.overflow = prev.h; body.style.overflow = prev.b; };
-  }, [isGamesView, showMaintenanceCover]);
+  }, [isGamesView, isVideosView, showMaintenanceCover]);
 
   // Bloque "Suma y ahorra": explica que se pueden combinar cupones (general/relámpago + bancario).
   const renderCombineBanner = () => (
@@ -2897,7 +2933,26 @@ function App() {
     </section>
   );
 
-  const renderReelsSection = () => (
+  // Vista de videos a pantalla completa (estilo TikTok). La introducción anterior queda tras la bandera.
+  const SHOW_VIDEOS_INTRO = false;
+  const renderReelsSection = () => {
+    if (!SHOW_VIDEOS_INTRO) {
+      return (
+        <YoutubeReelsPlayer
+          videos={tiktokVideos}
+          setTiktokVideos={setTiktokVideos}
+          setToastMessage={setToastMessage}
+          setShowToast={setShowToast}
+          isLight={isLight}
+          immersive
+          onExit={() => navigate('inicio')}
+        />
+      );
+    }
+    return renderReelsIntroSection();
+  };
+
+  const renderReelsIntroSection = () => (
     <div id="videos" className="container mx-auto px-0 sm:px-4 mb-16 relative z-10 scroll-mt-44">
       <div className={`rounded-3xl shadow-xl p-5 sm:p-8 backdrop-blur-xl border ${
         isLight ? 'bg-white border-gray-200' : 'bg-neutral-900 border-neutral-800'
@@ -3576,7 +3631,10 @@ function App() {
       )}
 
       {isMobileDevice && (
-        <ChatbotWidget isLight={isLight} cupones={activeCupones} products={products} isMobileDevice={isMobileDevice} hasBottomNav compact={isGamesView} />
+        // En la vista de videos (pantalla completa) el chat se oculta con CSS, sin desmontarlo (conserva la conversación).
+        <div className={isVideosView ? 'hidden' : 'contents'}>
+          <ChatbotWidget isLight={isLight} cupones={activeCupones} products={products} isMobileDevice={isMobileDevice} hasBottomNav compact={isGamesView} />
+        </div>
       )}
 
       <AnimatePresence>
@@ -3726,7 +3784,7 @@ function App() {
             {route.section === 'reels' && (
               <>
                 {renderReelsSection()}
-                {renderNewSection(products)}
+                {SHOW_VIDEOS_INTRO && renderNewSection(products)}
               </>
             )}
           </main>
@@ -4047,7 +4105,7 @@ function App() {
       )}
 
       {!isMobileDevice && (
-        <div className="fixed bottom-4 right-4 z-[96] pointer-events-auto">
+        <div className={`fixed bottom-4 right-4 z-[96] pointer-events-auto ${isVideosView ? 'hidden' : ''}`}>
           <ChatbotWidget isLight={isLight} cupones={activeCupones} products={products} isMobileDevice={isMobileDevice} compact={isGamesView} />
         </div>
       )}
