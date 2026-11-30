@@ -3,7 +3,7 @@
 // ofertas, videos y juegos). No toca datos ni lógica de afiliados: solo arma enlaces y textos.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FaWhatsapp, FaTelegram, FaFacebookMessenger, FaFacebook, FaLink } from 'react-icons/fa';
+import { FaWhatsapp, FaTelegramPlane, FaFacebookMessenger, FaFacebookF, FaLink } from 'react-icons/fa';
 import { FaXTwitter } from 'react-icons/fa6';
 
 export const SHARE_SITE_URL = 'https://capibaraml.com';
@@ -143,11 +143,12 @@ export async function openShareNetwork(network, { text, url }) {
   return '';
 }
 
+// Marcas con sus glifos y colores oficiales (react-icons/fa: WhatsApp, Telegram, Messenger, Facebook; fa6: X).
 const NETWORKS = [
   { id: 'whatsapp', label: 'WhatsApp', Icon: FaWhatsapp, bg: '#25D366' },
-  { id: 'telegram', label: 'Telegram', Icon: FaTelegram, bg: '#229ED9' },
-  { id: 'messenger', label: 'Messenger', Icon: FaFacebookMessenger, bg: '#0A7CFF' },
-  { id: 'facebook', label: 'Facebook', Icon: FaFacebook, bg: '#1877F2' },
+  { id: 'telegram', label: 'Telegram', Icon: FaTelegramPlane, bg: '#26A5E4' },
+  { id: 'messenger', label: 'Messenger', Icon: FaFacebookMessenger, bg: 'linear-gradient(135deg,#00B2FF 0%,#006AFF 55%,#A334FA 100%)' },
+  { id: 'facebook', label: 'Facebook', Icon: FaFacebookF, bg: '#0866FF' },
   { id: 'x', label: 'X', Icon: FaXTwitter, bg: '#000000' },
   { id: 'copylink', label: 'Copiar enlace', Icon: FaLink, bg: '#6B7280' },
 ];
@@ -159,10 +160,11 @@ export function ShareMenu({ share, onClose }) {
   useEffect(() => { setNotice(''); }, [share]);
   useEffect(() => {
     if (!share) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
+    // Esc cierra solo el menú de compartir (captura + stop) y no el modal o video que haya debajo.
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
     if (closeRef.current) closeRef.current.focus();
-    return () => window.removeEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [share, onClose]);
   if (!share || typeof document === 'undefined') return null;
 
@@ -203,7 +205,7 @@ export function ShareMenu({ share, onClose }) {
               aria-label={id === 'copylink' ? 'Copiar enlace' : `Compartir por ${label}`}
               className="flex flex-col items-center gap-1.5 min-h-[76px] rounded-xl p-2 hover:bg-white/10 active:scale-95 transition"
             >
-              <span className="w-12 h-12 rounded-full flex items-center justify-center text-white shadow-md" style={{ backgroundColor: bg }}>
+              <span className="w-12 h-12 rounded-full flex items-center justify-center text-white shadow-md" style={{ background: bg }}>
                 <Icon size={24} aria-hidden="true" />
               </span>
               <span className="text-[11px] font-bold text-neutral-100 text-center leading-tight">{label}</span>

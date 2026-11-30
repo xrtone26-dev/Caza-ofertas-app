@@ -84,6 +84,7 @@ import {
 } from './components/ui';
 import { BANKS, resolveBank } from './components/bankCatalog';
 import { ShareMenu, parseShareParams, clearShareParams } from './components/shareKit';
+import ProductDetailModal from './components/ProductDetailModal';
 import { SOCIAL_LINKS } from './siteConfig';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
@@ -1621,6 +1622,7 @@ function App() {
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [shareData, setShareData] = useState(null);
+  const [detail, setDetail] = useState(null); // { kind: 'product' | 'exclusive', id } → modal de detalle
 
   const formatCurrencyInput = (value) => {
     const rawDigits = value.replace(/\D/g, '');
@@ -2086,6 +2088,17 @@ function App() {
     if (!sectionOk) return undefined;
     const wantedId = String(sh.coupon || sh.bank || sh.product);
     const idOf = (x) => String(getSafeId(x) || x.title);
+    if (kind === 'product' || kind === 'exclusive') {
+      // Producto u oferta/terminal: se busca en ambos listados (aunque esté fuera del primer lote o filtrado) y se abre su detalle.
+      const inRegular = regularProducts.some((x) => idOf(x) === wantedId);
+      const inExclusive = exclusiveProducts.some((x) => idOf(x) === wantedId);
+      if (!inRegular && !inExclusive) return undefined;
+      if (inRegular && !sortedProducts.some((x) => idOf(x) === wantedId)) clearAllFilters();
+      pendingShareRef.current = {};
+      clearShareParams();
+      setDetail({ kind: inExclusive && !inRegular ? 'exclusive' : 'product', id: wantedId });
+      return undefined;
+    }
     let list = [];
     let api = null;
     if (kind === 'coupon') { list = filteredCupones; api = cuponesApi; }
@@ -2108,7 +2121,7 @@ function App() {
       highlightSharedElement(el);
     }, 250);
     return () => clearTimeout(t);
-  }, [route.section, filteredCupones, filteredCuponesBancarios, sortedProducts, exclusiveProducts, visibleCount, cuponesApi, bancariosApi, exclusiveEmblaApi]);
+  }, [route.section, filteredCupones, filteredCuponesBancarios, sortedProducts, regularProducts, exclusiveProducts, visibleCount, cuponesApi, bancariosApi, exclusiveEmblaApi]);
   // Si el elemento compartido ya no existe (cupón vencido, oferta retirada) se avisa y se muestra una búsqueda parecida.
   useEffect(() => {
     const sh = pendingShareRef.current;
@@ -2682,7 +2695,9 @@ function App() {
                           )}
 
                           <div className="relative bg-white">
-                            <img src={product.image_url} alt={product.title} loading="lazy" decoding="async" width="400" height="256" className="w-full h-36 sm:h-48 object-contain p-3 sm:p-4" />
+                            <button type="button" onClick={() => setDetail({ kind: 'product', id: pId })} aria-label={`Ver detalle de ${product.title || 'producto'}`} className="block w-full cursor-pointer">
+                              <img src={product.image_url} alt={product.title} loading="lazy" decoding="async" width="400" height="256" className="w-full h-36 sm:h-48 object-contain p-3 sm:p-4" />
+                            </button>
                             <button
                               type="button"
                               data-testid="product-share"
@@ -2748,7 +2763,15 @@ function App() {
                               </p>
                             )}
 
-                            <div className="mt-auto pt-3">
+                            <div className="mt-auto pt-3 flex flex-col gap-2">
+                              <button
+                                type="button"
+                                data-testid="product-detail-open"
+                                onClick={() => setDetail({ kind: 'product', id: pId })}
+                                className={`w-full min-h-[40px] rounded-md border text-sm font-semibold ${isLight ? 'border-[#3483FA] text-[#2968C8] hover:bg-[#e3edfb]' : 'border-[#3483FA] text-[#8dbdff] hover:bg-[#3483FA]/20'}`}
+                              >
+                                Ver detalle
+                              </button>
                               <a
                                 href={product.affiliate_link || product.link || product.url || '#'}
                                 target="_blank"
@@ -2916,9 +2939,9 @@ function App() {
                           ⏳ {remainingDays} {remainingDays === 1 ? 'día' : 'días'}
                         </span>
 
-                        <div className="relative pt-6 px-4 pb-2 text-center bg-white flex justify-center items-center h-48">
+                        <button type="button" onClick={() => setDetail({ kind: 'exclusive', id: pId })} aria-label={`Ver detalle de ${product.title || product.nombre || 'terminal'}`} className="relative pt-6 px-4 pb-2 text-center bg-white flex justify-center items-center h-48 w-full cursor-pointer">
                           <img src={product.image_url} alt={product.title} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain drop-shadow-md" />
-                        </div>
+                        </button>
 
                         <div className="pb-3 text-center">
                           <h3 className="text-xl font-black text-gray-900 mb-1 tracking-tight">{product.title || product.nombre}</h3>
@@ -2950,7 +2973,15 @@ function App() {
                           )}
                         </div>
 
-                        <div className="mb-4">
+                        <div className="mb-4 flex flex-col gap-2">
+                          <button
+                            type="button"
+                            data-testid="product-detail-open"
+                            onClick={() => setDetail({ kind: 'exclusive', id: pId })}
+                            className="w-full min-h-[44px] rounded-xl border-2 border-[#2968C8] text-[#2968C8] hover:bg-blue-50 font-bold text-sm"
+                          >
+                            Ver detalle
+                          </button>
                           <a 
                             href={product.affiliate_link || product.link || product.url || '#'} 
                             target="_blank" 
@@ -3756,6 +3787,27 @@ function App() {
         </div>
       )}
 
+      {(() => {
+        if (!detail) return null;
+        const src = detail.kind === 'exclusive' ? exclusiveProducts : regularProducts;
+        const prod = src.find((x) => String(getSafeId(x) || x.title) === String(detail.id));
+        if (!prod) return null;
+        return (
+          <ProductDetailModal
+            product={prod}
+            kind={detail.kind}
+            remainingDays={getRemainingDays(prod)}
+            isLight={isLight}
+            onClose={() => setDetail(null)}
+            onShare={() => setShareData({
+              type: detail.kind === 'exclusive' ? 'exclusive' : 'product',
+              item: prod,
+              extra: { id: detail.id, pct: getProductDiscountPct(prod), query: prod.title || prod.nombre },
+              heading: 'Compartir esta oferta',
+            })}
+          />
+        );
+      })()}
       <ShareMenu share={shareData} onClose={() => setShareData(null)} />
 
       <AnimatePresence>

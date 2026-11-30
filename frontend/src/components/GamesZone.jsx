@@ -237,9 +237,16 @@ function GameArt({ gameKey, className = '' }) {
 }
 
 export default function GamesZone({ currentUser, isLight, exclusive = false }) {
+  // Reto recibido por enlace compartido: ?reto=JUEGO&puntos=N (#/juegos). Abre ese juego directamente.
+  const [challenge, setChallenge] = useState(() => {
+    try {
+      const p = parseShareParams(window.location.search);
+      return p.game && GAME_LABELS[p.game] ? { game: p.game, score: p.score || 0 } : null;
+    } catch (e) { return null; }
+  });
   // Modo exclusivo (vista Juegos a pantalla completa): carga -> catálogo -> carga del juego -> juego.
   const [view, setView] = useState(exclusive ? 'loading' : 'game');
-  const [loadingTarget, setLoadingTarget] = useState(null);
+  const [loadingTarget, setLoadingTarget] = useState(() => (exclusive && challenge ? challenge.game : null));
   const [showRank, setShowRank] = useState(false);
   useEffect(() => {
     if (!exclusive || view !== 'loading') return undefined;
@@ -254,15 +261,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [showRank]);
-  const [activeGame, setActiveGame] = useState('2048'); 
+  const [activeGame, setActiveGame] = useState(() => (challenge ? challenge.game : '2048')); 
   const [shareData, setShareData] = useState(null);
-  // Reto recibido por enlace compartido: ?reto=JUEGO&puntos=N (#/juegos).
-  const [challenge, setChallenge] = useState(() => {
-    try {
-      const p = parseShareParams(window.location.search);
-      return p.game && GAME_LABELS[p.game] ? { game: p.game, score: p.score || 0 } : null;
-    } catch (e) { return null; }
-  });
   const dismissChallenge = () => { setChallenge(null); clearShareParams(); };
   const [gamePhase, setGamePhase] = useState('menu'); 
   const [isEffectsMuted, setIsEffectsMuted] = useState(false);
@@ -2421,6 +2421,15 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   return (
     <div className={exclusive ? 'w-full flex-1 min-h-0 relative flex flex-col px-1 sm:px-3' : 'container mx-auto px-1 sm:px-4 mb-16 relative z-10'} data-games-exclusive={exclusive ? 'true' : undefined}>
       <ShareMenu share={shareData} onClose={() => setShareData(null)} />
+      {exclusive && view === 'game' && challenge && (
+        <div data-testid="challenge-game-banner" role="status" className="absolute top-2 inset-x-2 sm:inset-x-6 z-[45] rounded-xl border-2 border-yellow-400 bg-black/85 text-white px-3 py-2 flex items-center gap-2 shadow-xl">
+          <span className="text-xl" aria-hidden="true">🏆</span>
+          <p className="flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug">
+            Reto: supera los <b className="text-yellow-300">{challenge.score} puntos</b> en <b>{GAME_LABELS[challenge.game]}</b>
+          </p>
+          <button type="button" onClick={dismissChallenge} aria-label="Cerrar reto" className="min-h-[36px] min-w-[36px] rounded-lg bg-white/15 hover:bg-white/25 text-sm font-black">×</button>
+        </div>
+      )}
       {exclusive && view === 'loading' && renderLoadingScreen()}
       {exclusive && view === 'hub' && renderHub()}
       
