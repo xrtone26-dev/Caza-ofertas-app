@@ -187,6 +187,21 @@ export function BankLogo({ bank, className = '' }) {
   );
 }
 
+const formatLongDate = (value) => {
+  if (!value) return '';
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+};
+
+// ¿Vence el día de hoy (y aún no vence)?
+const expiresToday = (value) => {
+  if (!value) return false;
+  const d = new Date(value);
+  if (isNaN(d.getTime()) || d.getTime() <= Date.now()) return false;
+  return d.toDateString() === new Date().toDateString();
+};
+
 export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryBadge, reaction, counts, onReact, onCopy, isLight = true }) {
   const isBank = variant === 'bank';
   const minPurchase = formatMoney(cupon.min_purchase);
@@ -198,41 +213,45 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
   const brandName = isBank ? bank?.name || 'Banco' : 'Mercado Libre';
   const benefit = getBenefit(cupon);
   const description = cleanDescription(cupon.description);
-  const brandColor = isBank ? bank?.color || '#2968C8' : '#FFE600';
-  const onBrand = isBank ? '#FFFFFF' : '#333333';
-  const notchBg = isLight ? '#FFFFFF' : '#171717';
+  const brandColor = isBank ? bank?.color || '#2968C8' : '#E6B800';
+  const onBrand = isBank || !isLight ? '#FFFFFF' : '#1F1F1F';
+  const blockColor = isBank ? brandColor : isLight ? '#FFE600' : '#B88A00';
+  const blockText = isBank ? '#FFFFFF' : isLight ? '#1F1F1F' : '#FFFFFF';
+  const dateText = formatLongDate(cupon.expires_at);
+  const today = expiresToday(cupon.expires_at);
+  const cardBg = isLight ? '#FFFFFF' : '#16224F';
 
   const t = isLight
     ? {
-        card: 'bg-white border-[#D9D9D9] hover:shadow-[0_3px_10px_rgba(0,0,0,0.18)]',
+        card: 'bg-white border-[#D9D9D9] hover:shadow-[0_3px_12px_rgba(0,0,0,0.18)]',
         title: 'text-[#333333]',
         muted: 'text-[#666666]',
         line: 'border-[#E6E6E6]',
-        cell: 'bg-[#F7F7F7] border-[#E6E6E6]',
+        rule: 'bg-[#E0E0E0]',
         code: 'bg-[#FFFBE0] border-[#C9A800]',
-        logo: 'bg-white border-white/70',
         react: 'bg-white border-[#E6E6E6] text-[#333333] hover:border-[#3483FA]',
         like: 'bg-[#E3EDFB] border-[#3483FA] text-[#1f55a8]',
         heart: 'bg-[#FDEBF0] border-[#E0457B] text-[#B3265A]',
+        urgent: 'text-[#C2410C]',
       }
     : {
-        card: 'bg-neutral-900 border-neutral-600 hover:shadow-lg',
-        title: 'text-neutral-50',
-        muted: 'text-neutral-400',
-        line: 'border-neutral-700',
-        cell: 'bg-neutral-800 border-neutral-700',
+        card: 'bg-[#16224F] border-[#3B5BB5]/60 hover:shadow-[0_3px_14px_rgba(0,0,0,0.5)]',
+        title: 'text-white',
+        muted: 'text-[#B9C4E6]',
+        line: 'border-white/15',
+        rule: 'bg-white/20',
         code: 'bg-[#FFE600]/10 border-[#FFE600]/60',
-        logo: 'bg-white border-white/70',
-        react: 'bg-neutral-800 border-neutral-700 text-neutral-100 hover:border-[#8dbdff]',
-        like: 'bg-[#3483FA]/20 border-[#8dbdff] text-[#cfe3ff]',
+        react: 'bg-white/5 border-white/15 text-neutral-100 hover:border-[#8dbdff]',
+        like: 'bg-[#3483FA]/25 border-[#8dbdff] text-[#cfe3ff]',
         heart: 'bg-pink-500/15 border-pink-400 text-pink-200',
+        urgent: 'text-[#FFB020]',
       };
 
-  const notch = (side) => (
+  const notch = (pos) => (
     <span
       aria-hidden="true"
-      className={`absolute top-0 -translate-y-1/2 w-6 h-6 rounded-full border ${side === 'l' ? '-left-3' : '-right-3'} ${isLight ? 'border-[#D9D9D9]' : 'border-neutral-600'}`}
-      style={{ backgroundColor: notchBg }}
+      className={`absolute -right-3 w-6 h-6 rounded-full ${pos === 't' ? '-top-3' : '-bottom-3'}`}
+      style={{ backgroundColor: cardBg }}
     />
   );
 
@@ -241,19 +260,32 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
       aria-label={`${title} — ${brandName}`}
       data-testid="coupon-card"
       data-variant={isBank ? 'bank' : 'ml'}
-      className={`h-full rounded-xl overflow-hidden border flex flex-col transition-shadow ${t.card}`}
+      className={`h-full rounded-2xl overflow-hidden border flex flex-col transition-shadow ${t.card}`}
     >
-      {/* Talón del cupón: marca + beneficio destacado */}
-      <div className="px-4 pt-3.5 pb-4" style={{ backgroundColor: brandColor, color: onBrand }}>
-        <div className="flex items-center gap-3">
-          <div className={`w-14 h-11 rounded-md border flex items-center justify-center overflow-hidden p-1 shrink-0 ${t.logo}`}>
+      <div className="px-4 pt-3.5 flex flex-col gap-2.5">
+        {/* Fecha / vigencia superior */}
+        <div className="flex items-center gap-2" data-testid="coupon-date">
+          <span className={`text-xs font-bold whitespace-nowrap ${t.title}`}>{dateText || 'Vigencia limitada'}</span>
+          <span className={`h-px flex-1 ${t.rule}`} aria-hidden="true" />
+        </div>
+
+        {/* Beneficio principal */}
+        <p className={`text-right text-lg sm:text-xl font-black uppercase leading-tight tracking-tight ${t.title}`} data-testid="coupon-benefit">
+          {benefit ? `${benefit.big} ${benefit.small}` : isBank ? 'Beneficio con tarjeta' : 'Cupón de descuento'}
+        </p>
+
+        {/* Ticket: logo a la izquierda, marca y condición a la derecha */}
+        <div className="flex items-stretch rounded-lg overflow-visible" data-testid="coupon-ticket">
+          <div className="relative w-[36%] min-h-[92px] bg-white rounded-l-lg flex items-center justify-center p-3 border-r-2 border-dashed border-[#BFC6D6]">
+            {notch('t')}
+            {notch('b')}
             {isBank ? (
-              <BankLogo bank={bank} className="w-full h-full" />
+              <BankLogo bank={bank} className="w-full h-full max-h-14" />
             ) : (
               <img
                 src={ML_LOGO}
                 alt=""
-                className="w-full h-full object-contain"
+                className="w-full h-full max-h-14 object-contain"
                 loading="lazy"
                 onError={(e) => {
                   e.currentTarget.onerror = null;
@@ -262,49 +294,35 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
               />
             )}
           </div>
-          <div className="min-w-0 flex-1">
-            <span className="block text-xs font-bold uppercase tracking-wide truncate">{brandName}</span>
-            <span className="block text-[11px] font-semibold uppercase tracking-wider opacity-90">
-              {isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}
+          <div
+            className="flex-1 min-w-0 rounded-r-lg px-3 py-2.5 flex flex-col items-center justify-center text-center"
+            style={{ backgroundColor: blockColor, color: blockText }}
+          >
+            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] opacity-90">{isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}</span>
+            <span className="text-xl sm:text-2xl font-black uppercase leading-tight tracking-tight break-words max-w-full mt-1">{brandName}</span>
+            <span className="text-[11px] font-bold uppercase tracking-wide mt-1.5">
+              Compra mínima {hasMin ? minPurchase : 'sin mínimo'}
             </span>
           </div>
         </div>
-        {benefit ? (
-          <p className="mt-3 flex items-baseline gap-2" data-testid="coupon-benefit">
-            <span className="text-4xl sm:text-[2.6rem] leading-none font-black tracking-tight">{benefit.big}</span>
-            <span className="text-sm font-bold uppercase leading-tight">{benefit.small}</span>
-          </p>
-        ) : (
-          <p className="mt-3 text-xl font-black leading-tight">{isBank ? 'Beneficio con tarjeta' : 'Cupón de descuento'}</p>
-        )}
+
+        {/* Pie: descuento máximo + urgencia */}
+        <div className="flex items-center justify-between gap-2 flex-wrap" data-testid="coupon-terms">
+          <span className={`text-xs font-semibold uppercase ${t.muted}`}>
+            Descuento máx: <b className={t.title}>{hasMax ? maxDiscount : 'sin tope'}</b>
+          </span>
+          {today ? (
+            <span className={`text-xs font-black uppercase tracking-wide ${t.urgent}`} data-testid="coupon-urgency">Vence hoy</span>
+          ) : (
+            <span data-testid="coupon-urgency">{expiryBadge}</span>
+          )}
+        </div>
       </div>
 
-      {/* Perforación */}
-      <div className="relative h-0" aria-hidden="true">
-        {notch('l')}
-        {notch('r')}
-        <div className={`mx-5 border-t-2 border-dashed ${isLight ? 'border-[#CFCFCF]' : 'border-neutral-600'}`} />
-      </div>
-
-      {/* Detalle */}
-      <div className="flex-1 min-w-0 px-4 pt-5 pb-4 flex flex-col gap-3">
+      {/* Detalle, código y acción */}
+      <div className="flex-1 min-w-0 px-4 pt-3 pb-4 flex flex-col gap-3">
         <h3 className={`text-base font-semibold leading-snug line-clamp-2 ${t.title}`}>{title}</h3>
         {description && <p className={`text-sm leading-snug line-clamp-2 ${t.muted}`}>{description}</p>}
-
-        <dl className="grid grid-cols-3 gap-2 text-center" data-testid="coupon-terms">
-          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
-            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Compra mín.</dt>
-            <dd className={`text-sm font-bold ${t.title}`}>{hasMin ? minPurchase : 'Sin mínimo'}</dd>
-          </div>
-          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
-            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Tope</dt>
-            <dd className={`text-sm font-bold ${t.title}`}>{hasMax ? maxDiscount : 'Sin tope'}</dd>
-          </div>
-          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
-            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Vigencia</dt>
-            <dd className={`text-sm font-bold ${t.title} flex justify-center`}>{expiryBadge || 'Consulta en ML'}</dd>
-          </div>
-        </dl>
 
         {cupon.code && (
           <div className={`rounded-lg border-2 border-dashed px-3 py-2 flex items-center justify-between gap-2 ${t.code}`}>
@@ -351,6 +369,71 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
         </div>
       </div>
     </article>
+  );
+}
+
+// ==========================================
+// BANNER "SUMA Y AHORRA" (combinar cupones)
+// ==========================================
+export function CombineBanner({ onSeeBank, channelsHref, isLight = true }) {
+  return (
+    <section
+      aria-labelledby="sec-combina"
+      data-testid="combine-banner"
+      className="container mx-auto px-0 sm:px-4 mb-6 relative z-20"
+    >
+      <div className="rounded-2xl overflow-hidden border border-[#3B5BB5]/50 bg-gradient-to-br from-[#2B5C9E] via-[#1C2E6B] to-[#0F1A3C] text-white p-5 sm:p-8 grid gap-6 md:grid-cols-2 items-center">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#FFE600]">Cupones bancarios</p>
+          <h2 id="sec-combina" className="text-3xl sm:text-4xl font-black tracking-tight mt-2">Suma y ahorra</h2>
+          <p className="text-sm sm:text-base text-[#D5DEF5] leading-relaxed mt-3">
+            ¡Puedes combinar cupones! Cuando aplique, suma un cupón general o relámpago con un cupón bancario para ahorrar todavía más.
+            Cada cupón tiene sus propios términos y condiciones: revísalos antes de pagar.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={onSeeBank}
+              className="min-h-[44px] px-5 rounded-lg bg-[#FFE600] hover:bg-[#FFD400] text-[#1F1F1F] font-bold text-sm transition-colors"
+            >
+              Ver cupones bancarios
+            </button>
+            <a
+              href={channelsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] inline-flex items-center px-5 rounded-lg border border-white/30 hover:border-white/60 text-white font-bold text-sm transition-colors"
+            >
+              Nuestros canales oficiales
+              <span className="sr-only"> (se abre en otra pestaña)</span>
+            </a>
+          </div>
+        </div>
+
+        <div aria-hidden="true" className="rounded-xl border border-[#3B5BB5]/60 bg-[#0F1A3C]/70 p-4 sm:p-5">
+          <p className="text-center text-[11px] font-bold uppercase tracking-wider text-[#FFB020]">Suma tu cupón relámpago + tu cupón bancario</p>
+          <div className="mt-3 flex items-stretch rounded-lg overflow-hidden shadow-lg -rotate-1">
+            <div className="w-[34%] bg-white flex items-center justify-center p-2 text-[#1F1F1F] text-sm font-black leading-tight text-center">mercado<br />libre</div>
+            <div className="flex-1 bg-gradient-to-br from-[#FFE600] to-[#E6B800] text-[#1F1F1F] text-center py-3 px-2">
+              <span className="block text-[10px] font-bold uppercase tracking-wide">★ Cupón top</span>
+              <span className="block text-xl font-black uppercase">Relámpago</span>
+              <span className="block text-[10px] font-bold uppercase">Copia y canjea</span>
+            </div>
+          </div>
+          <div className="flex justify-center -my-2 relative z-10">
+            <span className="w-8 h-8 rounded-full bg-[#22C55E] border-2 border-white text-white font-black flex items-center justify-center text-xl leading-none">+</span>
+          </div>
+          <div className="flex items-stretch rounded-lg overflow-hidden shadow-lg rotate-1 ml-4">
+            <div className="w-[34%] bg-white flex items-center justify-center p-2 text-[#C41E3A]"><Building2 className="w-7 h-7" /></div>
+            <div className="flex-1 bg-gradient-to-br from-[#E53935] to-[#B71C1C] text-white text-center py-3 px-2">
+              <span className="block text-[10px] font-bold uppercase tracking-wide">Beneficio extra</span>
+              <span className="block text-xl font-black uppercase">Bancario</span>
+              <span className="block text-[10px] font-bold uppercase">Revisa los términos</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 

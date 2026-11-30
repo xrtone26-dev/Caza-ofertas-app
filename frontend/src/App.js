@@ -56,7 +56,9 @@ import {
   FaWhatsapp,
   FaTelegram,
   FaFacebook,
-  FaYoutube
+  FaYoutube,
+  FaInstagram,
+  FaTiktok
 } from "react-icons/fa";
 import axios from 'axios';
 import useEmblaCarousel from 'embla-carousel-react';
@@ -72,10 +74,12 @@ import {
   SwipeHint,
   CouponCard,
   CouponCopyDialog,
+  CombineBanner,
   useDialogBehavior,
   formatMoney,
 } from './components/ui';
 import { BANKS, resolveBank } from './components/bankCatalog';
+import { SOCIAL_LINKS } from './siteConfig';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 const API = BACKEND_URL;
@@ -548,10 +552,6 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
   const rafRef = useRef(0);
 
   useEffect(() => {
-    try { localStorage.setItem('CapiBaraVideoReactions', JSON.stringify(userReactions)); } catch { /* sin almacenamiento */ }
-  }, [userReactions]);
-
-  useEffect(() => {
     setIsPlaying(true);
     setShowShareMenu(false);
   }, [currentIndex]);
@@ -637,12 +637,12 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
   const countOf = (video, type) => baseCount(video, type) + (userReactions[video.id] === type ? 1 : 0);
 
   const handleReaction = (video, type) => {
-    setUserReactions((prev) => {
-      const next = { ...prev };
-      if (prev[video.id] === type) delete next[video.id];
-      else next[video.id] = type;
-      return next;
-    });
+    // Se guarda solo al reaccionar (nunca al montar), para no pisar datos ya guardados.
+    const next = { ...userReactions };
+    if (userReactions[video.id] === type) delete next[video.id];
+    else next[video.id] = type;
+    setUserReactions(next);
+    try { localStorage.setItem('CapiBaraVideoReactions', JSON.stringify(next)); } catch { /* sin almacenamiento */ }
   };
 
   const handleShareOption = (video, platform) => {
@@ -1694,32 +1694,11 @@ function App() {
     if (exclusiveEmblaApi) exclusiveEmblaApi.scrollNext();
   }, [exclusiveEmblaApi]);
 
-  const socialLinks = [
-    {
-      name: 'WhatsApp',
-      icon: FaWhatsapp,
-      url: 'https://chat.whatsapp.com/IRASJWGThXcLi0VcBLolUi?mode=hqrt1',
-      color: 'bg-[#16803f] hover:bg-[#126a35]',
-    },
-    {
-      name: 'Telegram',
-      icon: FaTelegram,
-      url: 'https://t.me/+QFHGS37AyAk5M2Ex',
-      color: 'bg-[#229ED9] hover:bg-[#1a8ac2]',
-    },
-    {
-      name: 'Facebook',
-      icon: FaFacebook,
-      url: 'https://www.facebook.com/share/1RpfPkSzit/',
-      color: 'bg-[#1877F2] hover:bg-[#1367d5]',
-    },
-    {
-      name: 'YouTube',
-      icon: FaYoutube,
-      url: 'https://www.youtube.com/@CazaOfertasML06',
-      color: 'bg-[#FF0000] hover:bg-[#cc0000]',
-    },
-  ];
+  // Redes oficiales: se editan en src/siteConfig.js (solo se muestran las que tienen URL).
+  const SOCIAL_ICONS = { whatsapp: FaWhatsapp, telegram: FaTelegram, facebook: FaFacebook, youtube: FaYoutube, instagram: FaInstagram, tiktok: FaTiktok };
+  const socialLinks = SOCIAL_LINKS
+    .filter((l) => l.url)
+    .map((l) => ({ name: l.name, icon: SOCIAL_ICONS[l.id] || FaWhatsapp, url: l.url, color: l.color }));
 
   useEffect(() => {
     loadPublicOffers();
@@ -2043,6 +2022,15 @@ function App() {
     if (isGamesView) window.scrollTo(0, 0);
     return () => { html.style.overflow = prev.h; body.style.overflow = prev.b; };
   }, [isGamesView, showMaintenanceCover]);
+
+  // Bloque "Suma y ahorra": explica que se pueden combinar cupones (general/relámpago + bancario).
+  const renderCombineBanner = () => (
+    <CombineBanner
+      isLight={isLight}
+      channelsHref={WHATSAPP_GROUP_URL}
+      onSeeBank={() => document.getElementById('sec-bancos')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+    />
+  );
 
   const renderCuponesSection = () => {
     if (activeCupones.length === 0) {
@@ -3720,11 +3708,17 @@ function App() {
           <main id="vista" className={isGamesView ? 'flex-1 min-h-0 flex flex-col pt-1 pb-1' : 'relative z-20 pt-1'}>
             {route.section === 'cupones' && (
               <>
+                {renderCombineBanner()}
                 {renderCuponesSection()}
                 {renderCuponesBancariosSection()}
               </>
             )}
-            {route.section === 'bancarios' && renderCuponesBancariosSection()}
+            {route.section === 'bancarios' && (
+              <>
+                {renderCombineBanner()}
+                {renderCuponesBancariosSection()}
+              </>
+            )}
             {route.section === 'productos' && renderProductosSection()}
             {route.section === 'juegos' && renderGamesSection()}
             {route.section === 'exclusivos' && renderExclusiveProductsSection()}
