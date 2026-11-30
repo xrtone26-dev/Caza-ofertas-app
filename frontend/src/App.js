@@ -2080,6 +2080,19 @@ function App() {
     const wanted = sh.coupon ? 'cupones' : sh.bank ? 'bancarios' : sh.video ? 'reels' : sh.game ? 'juegos' : sh.product ? (parseHash(window.location.hash).section === 'exclusivos' ? 'exclusivos' : 'productos') : null;
     if (wanted && parseHash(window.location.hash).section !== wanted) navigate(wanted);
   }, []);
+  // Abre un elemento de la página desde el asistente: sección, cupón, promoción bancaria o detalle de producto/terminal.
+  const [shareTick, setShareTick] = useState(0);
+  const openSharedTarget = (type, id) => {
+    const SECTION_OF = { cupones: 'cupones', bancarios: 'bancarios', productos: 'productos', exclusivos: 'exclusivos' };
+    if (type === 'section') { navigate(SECTION_OF[id] || 'inicio'); return; }
+    if (type === 'coupon') pendingShareRef.current = { coupon: String(id) };
+    else if (type === 'bank') pendingShareRef.current = { bank: String(id) };
+    else if (type === 'product' || type === 'exclusive') pendingShareRef.current = { product: String(id) };
+    else return;
+    const section = type === 'coupon' ? 'cupones' : type === 'bank' ? 'bancarios' : type === 'exclusive' ? 'exclusivos' : 'productos';
+    if (parseHash(window.location.hash).section !== section) navigate(section);
+    setShareTick((t) => t + 1);
+  };
   useEffect(() => {
     const sh = pendingShareRef.current;
     if (!(sh.coupon || sh.bank || sh.product)) return undefined;
@@ -2121,7 +2134,7 @@ function App() {
       highlightSharedElement(el);
     }, 250);
     return () => clearTimeout(t);
-  }, [route.section, filteredCupones, filteredCuponesBancarios, sortedProducts, regularProducts, exclusiveProducts, visibleCount, cuponesApi, bancariosApi, exclusiveEmblaApi]);
+  }, [route.section, filteredCupones, filteredCuponesBancarios, sortedProducts, regularProducts, exclusiveProducts, visibleCount, cuponesApi, bancariosApi, exclusiveEmblaApi, shareTick]);
   // Si el elemento compartido ya no existe (cupón vencido, oferta retirada) se avisa y se muestra una búsqueda parecida.
   useEffect(() => {
     const sh = pendingShareRef.current;
@@ -3783,7 +3796,7 @@ function App() {
       {isMobileDevice && (
         // En la vista de videos (pantalla completa) el chat se oculta con CSS, sin desmontarlo (conserva la conversación).
         <div className={isVideosView ? 'hidden' : 'contents'}>
-          <ChatbotWidget isLight={isLight} cupones={activeCupones} products={products} isMobileDevice={isMobileDevice} hasBottomNav compact={isGamesView} />
+          <ChatbotWidget isLight={isLight} cupones={activeCupones} bankCupones={activeCuponesBancarios} products={products} exclusiveProducts={exclusiveProducts} onOpenTarget={openSharedTarget} isMobileDevice={isMobileDevice} hasBottomNav compact={isGamesView} />
         </div>
       )}
 
@@ -4279,7 +4292,7 @@ function App() {
 
       {!isMobileDevice && (
         <div className={`fixed bottom-4 right-4 z-[96] pointer-events-auto ${isVideosView ? 'hidden' : ''}`}>
-          <ChatbotWidget isLight={isLight} cupones={activeCupones} products={products} isMobileDevice={isMobileDevice} compact={isGamesView} />
+          <ChatbotWidget isLight={isLight} cupones={activeCupones} bankCupones={activeCuponesBancarios} products={products} exclusiveProducts={exclusiveProducts} onOpenTarget={openSharedTarget} isMobileDevice={isMobileDevice} compact={isGamesView} />
         </div>
       )}
     </div>

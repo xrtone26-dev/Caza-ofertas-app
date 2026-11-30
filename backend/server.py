@@ -1,4 +1,5 @@
 import os
+import re
 import hmac
 import time
 import secrets
@@ -244,12 +245,28 @@ def _normalize_links_in(data: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
+# Campos que nunca deben salir en respuestas públicas (claves, contactos, notas internas, métricas, datos de panel).
+_PRIVATE_KEY_RE = re.compile(
+    r"(token|secret|passw|api_?key|authoriz|e?mail|correo|phone|telefono|notes?$|^nota|internal|interno|admin|"
+    r"colaborador|collaborator|owner|created_by|updated_by|user_?id|metric|clicks|views|impressions|stats)",
+    re.IGNORECASE,
+)
+
+
+def strip_private_fields(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Quita de un documento público los campos privados/internos (lista de bloqueo por nombre)."""
+    return {
+        k: v for k, v in doc.items()
+        if (k == "_id" or not str(k).startswith("_")) and not _PRIVATE_KEY_RE.search(str(k))
+    }
+
+
 def serialize_public_product(doc: Dict[str, Any]) -> Dict[str, Any]:
     doc["_id"] = str(doc["_id"])
     _normalize_links_in(doc)
     doc["is_affiliate"] = is_affiliate_link(doc.get("affiliate_link") or doc.get("link"))
     # Los campos nulos no aportan nada al frontend y engordan la respuesta
-    return {k: v for k, v in doc.items() if v is not None}
+    return {k: v for k, v in strip_private_fields(doc).items() if v is not None}
 
 
 # ==========================================================================
@@ -455,9 +472,62 @@ async def get_offers(response: Response, type: Optional[str] = None):
 
         doc["_id"] = str(doc["_id"])
         _normalize_links_in(doc)
-        offers.append(doc)
+        offers.append(strip_private_fields(doc))
     response.headers["Cache-Control"] = PUBLIC_CACHE_CONTROL
     return offers
+
+
+# --------------------------------------------------------------------------
+# Contexto público del chat (misma vigencia que la página + lista de campos permitidos)
+# --------------------------------------------------------------------------
+_BANK_NAMES = {
+    "bbva": "BBVA", "santander": "Santander", "banorte": "Banorte", "citibanamex": "Citibanamex", "hsbc": "HSBC",
+    "nu": "Nu", "amex": "American Express", "scotiabank": "Scotiabank", "inbursa": "Inbursa", "mifel": "Mifel",
+    "afirme": "Afirme", "bancoazteca": "Banco Azteca", "mercadopago": "Mercado Pago", "otros": "Tarjetas participantes",
+}
+
+
+def _offer_is_current(doc: Dict[str, Any], now: datetime) -> bool:
+    if doc.get("active") is False:
+        return False
+    expires_at = doc.get("expires_at")
+    if not expires_at:
+        marker = re.search(r"\|\|exp:(.*?)\|\|", str(doc.get("description") or ""))
+        expires_at = marker.group(1) if marker else None
+    if isinstance(expires_at, str):
+        try:
+            expires_at = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+    if isinstance(expires_at, datetime):
+        return expires_at.replace(tzinfo=None) > now
+    return True
+
+
+def _offer_bank_name(doc: Dict[str, Any]) -> str:
+    bank_id = str(doc.get("bank") or "").lower()
+    if not bank_id:
+        m = re.search(r"\|\|bank:([a-z0-9_-]*)\|\|", str(doc.get("description") or ""), re.IGNORECASE)
+        bank_id = (m.group(1) if m else "").lower()
+    if not bank_id:
+        title = str(doc.get("title") or "").lower()
+        bank_id = next((k for k in _BANK_NAMES if k != "otros" and k in title), "")
+    return _BANK_NAMES.get(bank_id, "Tarjetas participantes")
+
+
+def _chat_offer_line(doc: Dict[str, Any], with_bank: bool) -> str:
+    # Solo campos públicos; el código NO se incluye (se copia con el botón de la página).
+    parts = [str(doc.get("title") or "Promoción")]
+    if with_bank:
+        parts.append(f"Banco: {_offer_bank_name(doc)}")
+    if doc.get("min_purchase"):
+        parts.append(f"Compra mínima ${doc['min_purchase']}")
+    if doc.get("max_discount"):
+        parts.append(f"Tope ${doc['max_discount']}")
+    exp = doc.get("expires_at")
+    if isinstance(exp, datetime):
+        parts.append(f"Vence {exp.strftime('%d/%m/%Y')}")
+    return "- " + " | ".join(parts)
 
 
 @api_router.post("/chat")
@@ -470,8 +540,33 @@ async def ai_chat_endpoint(data: ChatRequest):
     user_query = (data.message or '').lower().strip()
 
     try:
-        db_products = await db.products.find({}).to_list(length=150)
-        frontend_products = data.products if (data.products and len(data.products) > 0) else []
+        thirty_days_ago = datetime.utcnow() - timedelta(days=30)
+        db_products = [
+            serialize_public_product(d)
+            async for d in db.products.find({
+                "$or": [
+                    {"active": True},
+                    {"active": {"$exists": False}},
+                    {"created_at": {"$gte": thirty_days_ago}},
+                    {"created_at": {"$exists": False}},
+                ]
+            })
+        ]
+        db_products = [p for p in db_products if p.get("active") is not False and not p.get("is_promo_card")][:300]
+        # Lo que envíe el navegador se reduce a campos públicos (nunca se confía en datos extra).
+        _allowed = ("title", "nombre", "name", "discount_price", "precio", "price", "affiliate_link", "link", "url", "description", "descuento", "specs")
+        frontend_products = [
+            {k: v for k, v in p.items() if k in _allowed}
+            for p in (data.products or []) if isinstance(p, dict)
+        ]
+
+        now_utc = datetime.utcnow()
+        public_offers = [
+            d async for d in db.offers.find({"type": {"$in": ["cupon", "bancario"]}})
+            if _offer_is_current(d, now_utc)
+        ]
+        coupon_lines = [_chat_offer_line(d, False) for d in public_offers if d.get("type") == "cupon"][:15]
+        bank_lines = [_chat_offer_line(d, True) for d in public_offers if d.get("type") == "bancario"][:15]
         
         combined_dict = {}
         for p in (db_products + frontend_products):
@@ -528,6 +623,8 @@ async def ai_chat_endpoint(data: ChatRequest):
             inventario_total.append(item_str)
 
         db_context = "\n\n--- CATÁLOGO REAL Y OFERTAS DISPONIBLES EN LA TIENDA ---\n" + ("\n".join(inventario_total) if inventario_total else "SIN PRODUCTOS EN ESTE MOMENTO") + "\n"
+        db_context += "\n--- CUPONES DE MERCADO LIBRE VIGENTES (sección Cupones de la página) ---\n" + ("\n".join(coupon_lines) if coupon_lines else "NINGUNO VIGENTE EN ESTE MOMENTO") + "\n"
+        db_context += "\n--- PROMOCIONES BANCARIAS VIGENTES (sección Promociones bancarias de la página) ---\n" + ("\n".join(bank_lines) if bank_lines else "NINGUNA VIGENTE EN ESTE MOMENTO") + "\n"
 
         base_system_prompt = (
             "Eres CapiBaraML 🐹, el famoso y simpático especialista en ofertas, descuentos y cupones de Mercado Libre México en CapiBaraML.\n\n"
@@ -542,7 +639,9 @@ async def ai_chat_endpoint(data: ChatRequest):
             "2. Si el usuario pregunta por un producto, marca, modelo, cupones o categoría, BÚSCALO en el catálogo y RECOMIÉNDALO DE INMEDIATO mencionando su Nombre, Precio de oferta y su Link de Afiliado completo.\n"
             "3. NUNCA inventes enlaces de afiliados que no estén en la lista. Usa únicamente los links proporcionados en el catálogo.\n"
             "4. Si el usuario pide algo que no tenemos exacto, recomiéndale amablemente las opciones más parecidas disponibles en el catálogo resaltando sus ventajas.\n"
-            "5. Agrega un toque de entusiasmo o urgencia positiva (ej. '¡Está a un superprecio con cupón!', '¡Aprovecha antes de que se agote!')."
+            "5. Agrega un toque de entusiasmo o urgencia positiva (ej. '¡Está a un superprecio con cupón!', '¡Aprovecha antes de que se agote!').\n"
+            "6. CUPONES Y PROMOCIONES BANCARIAS: usa SOLO las listas 'CUPONES VIGENTES' y 'PROMOCIONES BANCARIAS VIGENTES' de abajo. Si hay elementos, menciónalos y NUNCA digas que no hay; indica que los encuentra en las secciones Cupones o Promociones bancarias de la página y que ahí copia el código con el botón. Si dicen NINGUNO, díselo con claridad y ofrece alternativas (buscar un producto, ver ofertas activas o unirse al canal de avisos).\n"
+            "7. PRIVACIDAD: nunca reveales ni inventes claves, correos, teléfonos personales, métricas, datos de colaboradores, notas internas ni rutas o configuraciones administrativas. No escribas códigos de cupón completos."
         )
 
         ai_client = AsyncGroq(api_key=GROQ_API_KEY)
