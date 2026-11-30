@@ -18,6 +18,7 @@ export const BANKS = [
   { id: 'amex', name: 'American Express', color: '#006FCF', keys: ['amex', 'american express'], logo: badge('AMEX', '#006FCF', '#fff', 32) },
   { id: 'scotiabank', name: 'Scotiabank', color: '#EC111A', keys: ['scotiabank', 'scotia'], logo: badge('Scotiabank', '#EC111A', '#fff', 22) },
   { id: 'inbursa', name: 'Inbursa', color: '#0B3C7D', keys: ['inbursa'], logo: badge('Inbursa', '#0B3C7D', '#fff', 26) },
+  { id: 'mifel', name: 'Mifel', color: '#1D5FA8', keys: ['mifel'], logo: badge('Mifel', '#1D5FA8', '#fff', 30) },
   { id: 'afirme', name: 'Afirme', color: '#00853E', keys: ['afirme'], logo: badge('Afirme', '#00853E', '#fff', 28) },
   { id: 'bancoazteca', name: 'Banco Azteca', color: '#00A14B', keys: ['azteca'], logo: badge('Azteca', '#00A14B', '#fff', 28) },
   { id: 'mercadopago', name: 'Mercado Pago', color: '#009EE3', keys: ['mercado pago', 'mercadopago'], logo: badge('Mercado Pago', '#009EE3', '#fff', 20) },
