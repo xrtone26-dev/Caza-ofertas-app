@@ -214,38 +214,25 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
   const benefit = getBenefit(cupon);
   const description = cleanDescription(cupon.description);
   const brandColor = isBank ? bank?.color || '#2968C8' : '#E6B800';
-  const onBrand = isBank || !isLight ? '#FFFFFF' : '#1F1F1F';
-  const blockColor = isBank ? brandColor : isLight ? '#FFE600' : '#B88A00';
-  const blockText = isBank ? '#FFFFFF' : isLight ? '#1F1F1F' : '#FFFFFF';
+  // Estilo "cupón digital": tarjeta azul marino con ticket de color (igual en tema claro y oscuro).
+  const blockColor = isBank ? brandColor : '#FFE600';
+  const blockText = isBank ? '#FFFFFF' : '#1F1F1F';
   const dateText = formatLongDate(cupon.expires_at);
   const today = expiresToday(cupon.expires_at);
-  const cardBg = isLight ? '#FFFFFF' : '#16224F';
+  const cardBg = '#16224F';
 
-  const t = isLight
-    ? {
-        card: 'bg-white border-[#D9D9D9] hover:shadow-[0_3px_12px_rgba(0,0,0,0.18)]',
-        title: 'text-[#333333]',
-        muted: 'text-[#666666]',
-        line: 'border-[#E6E6E6]',
-        rule: 'bg-[#E0E0E0]',
-        code: 'bg-[#FFFBE0] border-[#C9A800]',
-        react: 'bg-white border-[#E6E6E6] text-[#333333] hover:border-[#3483FA]',
-        like: 'bg-[#E3EDFB] border-[#3483FA] text-[#1f55a8]',
-        heart: 'bg-[#FDEBF0] border-[#E0457B] text-[#B3265A]',
-        urgent: 'text-[#C2410C]',
-      }
-    : {
-        card: 'bg-[#16224F] border-[#3B5BB5]/60 hover:shadow-[0_3px_14px_rgba(0,0,0,0.5)]',
-        title: 'text-white',
-        muted: 'text-[#B9C4E6]',
-        line: 'border-white/15',
-        rule: 'bg-white/20',
-        code: 'bg-[#FFE600]/10 border-[#FFE600]/60',
-        react: 'bg-white/5 border-white/15 text-neutral-100 hover:border-[#8dbdff]',
-        like: 'bg-[#3483FA]/25 border-[#8dbdff] text-[#cfe3ff]',
-        heart: 'bg-pink-500/15 border-pink-400 text-pink-200',
-        urgent: 'text-[#FFB020]',
-      };
+  const t = {
+    card: 'bg-[#16224F] hover:shadow-[0_6px_20px_rgba(0,0,0,0.45)]',
+    title: 'text-white',
+    muted: 'text-[#B9C4E6]',
+    line: 'border-white/15',
+    rule: 'bg-white/20',
+    code: 'bg-[#FFE600]/10 border-[#FFE600]/70',
+    react: 'bg-white/5 border-white/15 text-neutral-100 hover:border-[#8dbdff]',
+    like: 'bg-[#3483FA]/25 border-[#8dbdff] text-[#cfe3ff]',
+    heart: 'bg-pink-500/15 border-pink-400 text-pink-200',
+    urgent: 'text-[#FFB020]',
+  };
 
   const notch = (pos) => (
     <span
@@ -260,7 +247,8 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
       aria-label={`${title} — ${brandName}`}
       data-testid="coupon-card"
       data-variant={isBank ? 'bank' : 'ml'}
-      className={`h-full rounded-2xl overflow-hidden border flex flex-col transition-shadow ${t.card}`}
+      className={`h-full rounded-2xl overflow-hidden border-2 flex flex-col transition-shadow ${t.card}`}
+      style={{ borderColor: `${brandColor}AA` }}
     >
       <div className="px-4 pt-3.5 flex flex-col gap-2.5">
         {/* Fecha / vigencia superior */}
@@ -270,22 +258,22 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
         </div>
 
         {/* Beneficio principal */}
-        <p className={`text-right text-lg sm:text-xl font-black uppercase leading-tight tracking-tight ${t.title}`} data-testid="coupon-benefit">
+        <p className={`text-right text-xl sm:text-2xl font-black uppercase leading-tight tracking-tight ${t.title}`} data-testid="coupon-benefit">
           {benefit ? `${benefit.big} ${benefit.small}` : isBank ? 'Beneficio con tarjeta' : 'Cupón de descuento'}
         </p>
 
         {/* Ticket: logo a la izquierda, marca y condición a la derecha */}
         <div className="flex items-stretch rounded-lg overflow-visible" data-testid="coupon-ticket">
-          <div className="relative w-[36%] min-h-[92px] bg-white rounded-l-lg flex items-center justify-center p-3 border-r-2 border-dashed border-[#BFC6D6]">
+          <div className="relative w-[38%] min-h-[104px] bg-white rounded-l-lg flex items-center justify-center p-3.5 border-r-2 border-dashed border-[#BFC6D6]">
             {notch('t')}
             {notch('b')}
             {isBank ? (
-              <BankLogo bank={bank} className="w-full h-full max-h-14" />
+              <BankLogo bank={bank} className="w-full h-full max-h-16" />
             ) : (
               <img
                 src={ML_LOGO}
                 alt=""
-                className="w-full h-full max-h-14 object-contain"
+                className="w-full h-full max-h-16 object-contain"
                 loading="lazy"
                 onError={(e) => {
                   e.currentTarget.onerror = null;
@@ -296,11 +284,11 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
           </div>
           <div
             className="flex-1 min-w-0 rounded-r-lg px-3 py-2.5 flex flex-col items-center justify-center text-center"
-            style={{ backgroundColor: blockColor, color: blockText }}
+            style={{ backgroundImage: `linear-gradient(135deg, ${blockColor}, ${blockColor}D9)`, backgroundColor: blockColor, color: blockText }}
           >
             <span className="text-[11px] font-semibold uppercase tracking-[0.18em] opacity-90">{isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}</span>
-            <span className="text-xl sm:text-2xl font-black uppercase leading-tight tracking-tight break-words max-w-full mt-1">{brandName}</span>
-            <span className="text-[11px] font-bold uppercase tracking-wide mt-1.5">
+            <span className="text-2xl sm:text-[1.75rem] font-black uppercase leading-tight tracking-tight break-words max-w-full mt-1">{brandName}</span>
+            <span className="text-xs font-bold uppercase tracking-wide mt-1.5">
               Compra mínima {hasMin ? minPurchase : 'sin mínimo'}
             </span>
           </div>
