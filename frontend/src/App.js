@@ -2077,7 +2077,6 @@ function App() {
     const sh = pendingShareRef.current;
     const wanted = sh.coupon ? 'cupones' : sh.bank ? 'bancarios' : sh.video ? 'reels' : sh.game ? 'juegos' : sh.product ? (parseHash(window.location.hash).section === 'exclusivos' ? 'exclusivos' : 'productos') : null;
     if (wanted && parseHash(window.location.hash).section !== wanted) navigate(wanted);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     const sh = pendingShareRef.current;
@@ -2109,7 +2108,6 @@ function App() {
       highlightSharedElement(el);
     }, 250);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.section, filteredCupones, filteredCuponesBancarios, sortedProducts, exclusiveProducts, visibleCount, cuponesApi, bancariosApi, exclusiveEmblaApi]);
   // Si el elemento compartido ya no existe (cupón vencido, oferta retirada) se avisa y se muestra una búsqueda parecida.
   useEffect(() => {
