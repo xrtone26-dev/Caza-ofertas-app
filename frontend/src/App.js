@@ -354,7 +354,7 @@ export const getBankInfo = (title = '') => {
 // ==========================================
 // CONTADOR CIRCULAR
 // ==========================================
-function VisitorCounter({ isLight }) {
+function VisitorCounter({ isLight, compact = false }) {
   const [count, setCount] = useState(() => {
     try {
       const visited = sessionStorage.getItem('cazaSessionVisited');
@@ -373,7 +373,7 @@ function VisitorCounter({ isLight }) {
 
   return (
     <div 
-      className={`w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 rounded-full shadow-2xl flex flex-col items-center justify-center border-2 transition-all hover:scale-110 cursor-default select-none ${
+      className={`${compact ? 'w-10 h-10' : 'w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12'} rounded-full ${compact ? 'shadow-md' : 'shadow-2xl'} flex flex-col items-center justify-center border-2 transition-all hover:scale-110 cursor-default select-none shrink-0 ${
         isLight 
           ? 'bg-white text-[#2968C8] border-gray-200' 
           : 'bg-neutral-900 text-yellow-400 border-yellow-400/50'
@@ -551,7 +551,6 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
   const [isPlaying, setIsPlaying] = useState(true);
   const feedRef = useRef(null);
   const iframeRef = useRef(null);
-  const rafRef = useRef(0);
 
   useEffect(() => {
     setIsPlaying(true);
@@ -563,8 +562,6 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     const el = feedRef.current;
     if (el && currentIndex > 0) el.scrollTop = currentIndex * el.clientHeight;
   }, []); // solo al montar
-
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
   useEffect(() => {
     if (!immersive || !onExit) return undefined;
@@ -621,15 +618,12 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     setCurrentIndex(target);
   };
 
-  // Mientras se desliza, calcula qué video ocupa la pantalla (un solo cálculo por frame).
+  // Mientras se desliza, calcula qué video ocupa la pantalla (cuenta trivial; se hace en cada evento de scroll).
   const handleScroll = () => {
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      const el = feedRef.current;
-      if (!el || !el.clientHeight) return;
-      const idx = Math.min(total - 1, Math.max(0, Math.round(el.scrollTop / el.clientHeight)));
-      setCurrentIndex((prev) => (prev === idx ? prev : idx));
-    });
+    const el = feedRef.current;
+    if (!el || !el.clientHeight) return;
+    const idx = Math.min(total - 1, Math.max(0, Math.round(el.scrollTop / el.clientHeight)));
+    setCurrentIndex((prev) => (prev === idx ? prev : idx));
   };
 
   const handleKeyDown = (e) => {
@@ -672,20 +666,20 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
   };
 
   const railBtn = (active, activeCls) =>
-    `w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 flex items-center justify-center transition-all shadow-lg active:scale-90 ${
+    `w-12 h-12 sm:w-14 sm:h-14 [@media(max-height:520px)]:w-10 [@media(max-height:520px)]:h-10 rounded-full border-2 flex items-center justify-center transition-all shadow-lg active:scale-90 ${
       active ? `${activeCls} border-white scale-110` : 'bg-black/60 text-white border-white/30 hover:bg-black/80'
     }`;
 
   const content = (
     <div
-      className={immersive ? 'fixed inset-0 z-[90] bg-neutral-950 flex items-center justify-center [@media(min-width:768px)_and_(min-height:600px)]:gap-6' : 'flex items-center justify-center gap-4 w-full'}
+      className={immersive ? 'fixed inset-0 z-[90] bg-neutral-950 flex items-center justify-center overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:gap-6' : 'flex items-center justify-center gap-4 w-full'}
       data-testid={immersive ? 'video-fullscreen' : 'video-feed-wrap'}
       role={immersive ? 'dialog' : undefined}
       aria-label={immersive ? 'Videos' : undefined}
     >
       <div
         className={immersive
-          ? 'relative h-[100dvh] w-[100vw] [@media(min-width:768px)_and_(min-height:600px)]:w-auto [@media(min-width:768px)_and_(min-height:600px)]:aspect-[9/16] [@media(min-width:768px)_and_(min-height:600px)]:max-w-[100vw] bg-black overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:shadow-[0_0_60px_rgba(0,0,0,0.8)]'
+          ? 'relative h-full w-full [@media(min-width:768px)_and_(min-height:600px)]:w-auto [@media(min-width:768px)_and_(min-height:600px)]:aspect-[9/16] [@media(min-width:768px)_and_(min-height:600px)]:max-w-full bg-black overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:shadow-[0_0_60px_rgba(0,0,0,0.8)]'
           : 'relative w-full max-w-[420px] h-[min(calc(100dvh-230px),760px)] min-h-[440px] rounded-3xl overflow-hidden border-4 border-black bg-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]'}
       >
         <div
@@ -697,7 +691,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
           aria-roledescription="carrusel vertical"
           aria-label={`Videos, ${safeIndex + 1} de ${total}. Desliza hacia arriba o abajo para cambiar.`}
           data-testid="video-feed"
-          className="h-full w-full overflow-y-scroll snap-y snap-mandatory overscroll-contain focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="h-full w-full overflow-y-scroll overflow-x-hidden snap-y snap-mandatory overscroll-contain focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
         >
           {videos.map((video, i) => {
@@ -777,7 +771,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                 </div>
 
                 {/* Controles de la derecha (estilo TikTok) */}
-                <div className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2.5 sm:gap-3">
+                <div className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2.5 sm:gap-3 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:top-auto [@media(max-height:520px)]:bottom-2 [@media(max-height:520px)]:translate-y-0">
                   <button
                     type="button"
                     onClick={() => handleReaction(video, 'heart')}
@@ -3206,7 +3200,7 @@ function App() {
       <div className={`relative rounded-lg border shadow-sm p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 ${
         isLight ? 'bg-white border-gray-200' : 'bg-neutral-900 border-neutral-800'
       }`}>
-        {isMobileDevice && (
+        {SHOW_FLOATING_CONTROLS && isMobileDevice && (
           <button
             type="button"
             onClick={() => setThemeMode(isLight ? 'dark' : 'light')}
@@ -3382,6 +3376,29 @@ function App() {
     );
   };
 
+  // Contador de visitantes + tema: ahora viven dentro de la barra amarilla (que es fija al hacer scroll).
+  // Los botones flotantes anteriores quedan tras esta bandera por si se quieren recuperar.
+  const SHOW_FLOATING_CONTROLS = false;
+  const renderHeaderControls = () => (
+    !isGamesView && (
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" data-testid="header-controls">
+        <VisitorCounter isLight={isLight} compact />
+        <button
+          type="button"
+          onClick={() => setThemeMode(isLight ? 'dark' : 'light')}
+          data-testid="theme-toggle"
+          className={`w-10 h-10 rounded-full shadow-md flex items-center justify-center transition-all hover:scale-110 border-2 shrink-0 ${
+            isLight ? 'bg-white text-[#2968C8] border-gray-200' : 'bg-neutral-900 text-yellow-400 border-neutral-700'
+          }`}
+          aria-label={isLight ? 'Cambiar a tema oscuro' : 'Cambiar a tema claro'}
+          title={isLight ? 'Tema oscuro' : 'Tema claro'}
+        >
+          {isLight ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+        </button>
+      </div>
+    )
+  );
+
   const renderTopBar = () => (
     isMobileDevice ? (
       <header className={`sticky ${isGamesView ? 'top-0' : 'top-[60px]'} z-[65] bg-[#FFE600] shadow-sm shrink-0`}>
@@ -3390,6 +3407,7 @@ function App() {
             <img src={logoUrl} alt="" className="w-9 h-9 rounded-full object-cover border border-black/20" />
           </button>
           {renderHeaderSearch()}
+          {renderHeaderControls()}
         </div>
         <div className={`px-2 pb-1 flex items-center justify-between ${isGamesView ? '[@media(max-height:700px)]:hidden' : ''}`}>
           {renderCategoriesMenu(true)}
@@ -3421,6 +3439,7 @@ function App() {
             <span aria-hidden="true">📲</span> Ofertas por WhatsApp
           </a>
           )}
+          <div className="ml-auto">{renderHeaderControls()}</div>
         </div>
         <nav aria-label="Secciones" className={isGamesView ? '[@media(max-height:560px)]:hidden' : undefined}>
           <ul className="container mx-auto px-4 flex flex-wrap items-stretch gap-x-1">
@@ -3613,7 +3632,7 @@ function App() {
       )}
 
       {/* Controles flotantes: en celular solo el chat, para no tapar contenido */}
-      {!isMobileDevice && !isGamesView && (
+      {SHOW_FLOATING_CONTROLS && !isMobileDevice && !isGamesView && (
         <div className="fixed top-[190px] right-4 lg:right-6 z-[60] flex flex-col items-center gap-2.5">
           <VisitorCounter isLight={isLight} />
           <button
@@ -3680,7 +3699,7 @@ function App() {
       >
         {!isLight && <div className="absolute inset-0 bg-black opacity-10" />}
         <div className="relative container mx-auto px-4 pt-6 sm:pt-12 pb-2 sm:pb-4">
-          {isMobileDevice && (
+          {SHOW_FLOATING_CONTROLS && isMobileDevice && (
             <button
               type="button"
               onClick={() => setThemeMode(isLight ? 'dark' : 'light')}
