@@ -591,7 +591,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
 
   const getYouTubeEmbedUrl = (url) => {
     const ytId = getYouTubeId(url);
-    return `https://www.youtube.com/embed/${ytId}?enablejsapi=1&autoplay=1&mute=${isMuted ? 1 : 0}&loop=1&playlist=${ytId}&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&iv_load_policy=3&playsinline=1`;
+    return `https://www.youtube.com/embed/${ytId}?enablejsapi=1&autoplay=1&mute=${isMuted ? 1 : 0}&loop=1&playlist=${ytId}&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&iv_load_policy=3&playsinline=1&fs=0`;
   };
 
   const postToPlayer = (func) => {
@@ -716,9 +716,10 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                     <iframe
                       ref={iframeRef}
                       src={getYouTubeEmbedUrl(video.url)}
-                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[320%] h-[100%] min-w-full border-0 pointer-events-none"
+                      data-testid="video-iframe"
+                      className="absolute left-1/2 -translate-x-1/2 max-w-none border-0 pointer-events-none"
+                      style={{ top: '-9%', height: '112%', aspectRatio: '16 / 9', width: 'auto', minWidth: '100%' }}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
                       title={video.title}
                     />
                   )}
@@ -742,23 +743,23 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                 </button>
 
                 {/* Degradado inferior + info */}
-                <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-24 pb-[calc(1rem+env(safe-area-inset-bottom))] pl-4 pr-[4.5rem]">
+                <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none min-w-0 overflow-hidden bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-24 pb-[calc(1rem+env(safe-area-inset-bottom))] pl-4 pr-[4.5rem]">
                   <div className="flex items-center gap-2 mb-1">
                     <div className="w-7 h-7 rounded-full bg-yellow-400 text-black font-black flex items-center justify-center text-xs border-2 border-white">
                       {video.author ? video.author.charAt(0) : 'C'}
                     </div>
                     <span className="text-xs font-bold text-white">@{video.author || 'CapiBara'}</span>
                   </div>
-                  <p className="text-sm font-bold text-white line-clamp-2 mb-2">{video.title}</p>
+                  <p className="text-sm font-bold text-white line-clamp-2 break-words [overflow-wrap:anywhere] mb-2 min-w-0" data-testid="video-title">{video.title}</p>
                   {video.buyUrl ? (
                     <a
                       href={video.buyUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="pointer-events-auto inline-flex items-center gap-2 bg-[#FFEA00] hover:bg-yellow-300 text-black border-2 border-black rounded-full py-2 pl-3 pr-2 font-black text-xs uppercase tracking-tight min-h-[44px]"
+                      className="pointer-events-auto inline-flex max-w-full items-center gap-2 bg-[#FFEA00] hover:bg-yellow-300 text-black border-2 border-black rounded-full py-2 pl-3 pr-2 font-black text-xs uppercase tracking-tight min-h-[44px]"
                     >
                       <ShoppingCart size={16} className="shrink-0" />
-                      Comprar producto
+                      <span className="truncate">Comprar producto</span>
                       <span className="w-8 h-8 bg-white rounded-full border border-black overflow-hidden flex items-center justify-center shrink-0">
                         {buyImg ? <img src={buyImg} alt="" className="w-full h-full object-cover" /> : <Package size={16} />}
                       </span>
@@ -827,44 +828,46 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
           })}
         </div>
 
-        {/* Controles fijos: sonido, pausa y posición */}
-        <div className="absolute top-3 left-3 right-3 z-40 flex items-start justify-between pointer-events-none" style={immersive ? { paddingTop: 'env(safe-area-inset-top)' } : undefined}>
-          <div className="flex items-center gap-2 pointer-events-auto">
-            {immersive && onExit && (
+        {/* Barra superior: degradado de contraste + dos grupos que nunca se encimen */}
+        <div className="absolute inset-x-0 top-0 z-40 pointer-events-none bg-gradient-to-b from-black/70 via-black/30 to-transparent pb-8" style={{ paddingTop: immersive ? 'max(0.75rem, env(safe-area-inset-top))' : '0.75rem' }}>
+          <div className="flex items-center justify-between gap-2 px-3" data-testid="video-topbar">
+            <div className="flex items-center gap-2 min-w-0 pointer-events-auto">
+              {immersive && onExit && (
+                <button
+                  type="button"
+                  onClick={onExit}
+                  aria-label="Salir de videos"
+                  data-testid="video-exit"
+                  className="shrink-0 h-11 pl-2.5 pr-3.5 rounded-full bg-black/70 text-white border-2 border-white/40 hover:bg-black flex items-center gap-1.5 text-xs font-black"
+                >
+                  <ArrowLeft size={18} /> Salir
+                </button>
+              )}
+              <span className="shrink-0 px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-bold border border-white/20" data-testid="video-counter">
+                {safeIndex + 1} / {total}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 pointer-events-auto">
               <button
                 type="button"
-                onClick={onExit}
-                aria-label="Salir de videos"
-                data-testid="video-exit"
-                className="min-h-[44px] pl-2.5 pr-3.5 rounded-full bg-black/70 text-white border-2 border-white/40 hover:bg-black flex items-center gap-1.5 text-xs font-black"
+                onClick={toggleMute}
+                aria-pressed={!isMuted}
+                data-testid="video-mute"
+                className={`h-11 min-w-[44px] px-3 rounded-full border-2 text-xs font-black flex items-center justify-center gap-1.5 transition-all ${!isMuted ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
               >
-                <ArrowLeft size={18} /> Salir
+                {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                <span className="sr-only min-[440px]:not-sr-only">{isMuted ? 'Activar sonido' : 'Sonido activo'}</span>
               </button>
-            )}
-            <span className="px-2.5 py-1 rounded-full bg-black/60 text-white text-xs font-bold border border-white/20" data-testid="video-counter">
-              {safeIndex + 1} / {total}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 pointer-events-auto">
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-pressed={!isMuted}
-              data-testid="video-mute"
-              className={`min-h-[44px] px-3 rounded-full border-2 text-xs font-black flex items-center gap-1.5 transition-all ${!isMuted ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
-            >
-              {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-              {isMuted ? 'Activar sonido' : 'Sonido activo'}
-            </button>
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
-              data-testid="video-playpause"
-              className={`w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all ${!isPlaying ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
-            >
-              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-            </button>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+                data-testid="video-playpause"
+                className={`w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all ${!isPlaying ? 'bg-yellow-400 text-black border-black' : 'bg-black/70 text-white border-white/40 hover:bg-black'}`}
+              >
+                {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+              </button>
+            </div>
           </div>
         </div>
 
