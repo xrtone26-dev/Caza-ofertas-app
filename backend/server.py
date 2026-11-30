@@ -138,6 +138,7 @@ class OfferFields(_BlankStringsAsNone):
     min_purchase: Optional[float] = None
     max_discount: Optional[float] = None
     giro: Optional[str] = None
+    bank: Optional[str] = None
 
 
 class OfferCreate(OfferFields):
@@ -183,7 +184,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,  # el panel usa Authorization: Bearer, no cookies
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
@@ -405,6 +406,8 @@ async def get_maintenance(response: Response):
 
 
 @api_router.put("/admin/maintenance", dependencies=admin_only)
+@api_router.post("/admin/maintenance", dependencies=admin_only)
+@api_router.patch("/admin/maintenance", dependencies=admin_only)
 async def set_maintenance(payload: MaintenanceRequest):
     await db.config.update_one(
         {"_id": "site_settings"},

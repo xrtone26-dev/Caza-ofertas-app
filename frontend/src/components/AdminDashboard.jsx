@@ -68,14 +68,34 @@ export default function AdminDashboard({
     if (maintenanceBusy) return;
     const next = !maintenanceOn;
     setMaintenanceBusy(true);
-    try {
-      const { data } = await adminHttp.put('/admin/maintenance', { enabled: next });
-      setMaintenanceOn(Boolean(data?.maintenance));
-    } catch (error) {
-      if (error?.response?.status !== 401) alert('No se pudo cambiar el modo mantenimiento. Intenta de nuevo.');
-    } finally {
-      setMaintenanceBusy(false);
+    // PUT primero; si el navegador/servidor lo rechaza (CORS o 405) se prueba PATCH y POST.
+    const methods = ['put', 'patch', 'post'];
+    let lastError = null;
+    for (const method of methods) {
+      try {
+        const { data } = await adminHttp[method]('/admin/maintenance', { enabled: next });
+        setMaintenanceOn(Boolean(data?.maintenance));
+        setMaintenanceBusy(false);
+        return;
+      } catch (error) {
+        lastError = error;
+        const status = error?.response?.status;
+        if (status && status !== 405 && status !== 404) break; // error real del servidor: no reintentar
+      }
     }
+    setMaintenanceBusy(false);
+    const status = lastError?.response?.status;
+    if (status === 401) return; // el interceptor ya avisó de la sesión expirada
+    const detail = lastError?.response?.data?.detail;
+    const detailText = typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : '';
+    let message;
+    if (status) {
+      message = `No se pudo cambiar el modo mantenimiento (HTTP ${status}${detailText ? `: ${detailText}` : ''}).`;
+      if (status === 404 || status === 405) message += ' El backend en Render aún no tiene el endpoint /admin/maintenance: vuelve a desplegar backend/server.py.';
+    } else {
+      message = `No se pudo cambiar el modo mantenimiento: sin respuesta del servidor (${lastError?.message || 'error de red'}). Puede ser que Render esté despertando, que el backend no esté actualizado o un bloqueo CORS (el backend debe permitir PUT desde este dominio).`;
+    }
+    alert(message);
   };
   const [showAddOfferModal, setShowAddOfferModal] = useState(false);
   const [editingOffer, setEditingOffer] = useState(null);

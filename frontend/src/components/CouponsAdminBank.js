@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BANKS, resolveBank, cleanDescription, readBankMarker, withBankMarker } from './bankCatalog';
 import { X, Plus, Edit2, Trash2, Tag, Clock, DollarSign, ExternalLink, ShieldCheck, Building2 } from 'lucide-react';
 
 const getFutureDate30Hours = () => {
@@ -105,6 +106,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
 
   const [newCoupon, setNewCoupon] = useState({
     type: 'bancario',
+    bank: '',
     title: '',
     description: '',
     code: '',
@@ -135,14 +137,16 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
   const handleSaveCoupon = async () => {
     try {
       const rawMin = newCoupon.min_purchase ? Number(String(newCoupon.min_purchase).replace(/\D/g, '')) : 0;
-      let desc = (newCoupon.description || '').replace(/\s*\|\|exp:.*?\|\|/g, '');
+      let desc = cleanDescription(newCoupon.description);
       
       const finalExpiresAt = newCoupon.expires_at || getFutureDate30Hours();
       desc += ` ||exp:${finalExpiresAt}||`;
+      desc = withBankMarker(desc, newCoupon.bank);
 
       const couponData = {
         ...newCoupon,
         description: desc,
+        bank: newCoupon.bank || '',
         expires_at: finalExpiresAt,
         min_purchase: rawMin,
         type: 'bancario',
@@ -160,6 +164,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
       setEditingCoupon(null);
       setNewCoupon({
         type: 'bancario',
+        bank: '',
         title: '',
         description: '',
         code: '',
@@ -196,6 +201,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
           setEditingCoupon(null); 
           setNewCoupon({
             type: 'bancario',
+            bank: '',
             title: '',
             description: '',
             code: '',
@@ -214,7 +220,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {coupons.map((coupon) => {
           const couponId = getSafeId(coupon) || coupon.title;
-          const bank = getBankInfo(coupon.title);
+          const bank = resolveBank(coupon);
 
           return (
             <div
@@ -239,6 +245,8 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
                       setNewCoupon({
                         ...coupon,
                         type: 'bancario',
+                        bank: coupon.bank || readBankMarker(coupon.description) || '',
+                        description: cleanDescription(coupon.description),
                         min_purchase: coupon.min_purchase ? formatCurrencyInput(String(coupon.min_purchase)) : '',
                         expires_at: coupon.expires_at || getFutureDate30Hours()
                       });
@@ -278,7 +286,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
 
                 <div className="sm:col-span-2 space-y-2">
                   <h3 className="text-lg font-black text-white tracking-wide">{coupon.title}</h3>
-                  <p className="text-xs text-neutral-300 line-clamp-2">{coupon.description}</p>
+                  <p className="text-xs text-neutral-300 line-clamp-2">{cleanDescription(coupon.description)}</p>
                   
                   <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold">
                     {coupon.min_purchase !== undefined && coupon.min_purchase !== null && coupon.min_purchase !== 0 && (
@@ -317,6 +325,30 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
               <ShieldCheck className="w-6 h-6" /> {editingCoupon ? 'Editar Cupón Bancario' : 'Nuevo Cupón Bancario'}
             </h2>
             <div className="space-y-4">
+              <div>
+                <label htmlFor="bank-select" className="block text-neutral-300 text-xs font-bold mb-1 uppercase tracking-wider">Banco (se muestra su logo en el cupón)</label>
+                <div className="flex items-center gap-3">
+                  <div className="w-24 h-12 rounded-lg bg-white border border-neutral-700 flex items-center justify-center overflow-hidden shrink-0" data-testid="bank-select-preview">
+                    {resolveBank(newCoupon).logo ? (
+                      <img src={resolveBank(newCoupon).logo} alt="" className="w-full h-full object-contain" />
+                    ) : (
+                      <Building2 className="w-6 h-6 text-blue-600" aria-hidden="true" />
+                    )}
+                  </div>
+                  <select
+                    id="bank-select"
+                    data-testid="bank-select"
+                    value={newCoupon.bank || ''}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, bank: e.target.value })}
+                    className="flex-1 min-w-0 px-4 py-3 bg-neutral-950 border border-neutral-700 rounded-xl focus:outline-none focus:border-blue-400 text-white text-sm"
+                  >
+                    <option value="">Detectar por el título</option>
+                    {BANKS.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div>
                 <label className="block text-neutral-300 text-xs font-bold mb-1 uppercase tracking-wider">Banco / Título (Ej: BBVA 15% Descuento)</label>
                 <input

@@ -1,6 +1,7 @@
 // src/components/ui.jsx
 // Piezas de interfaz compartidas (solo presentación: no consultan ni transforman datos).
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { cleanDescription } from './bankCatalog';
 import {
   Building2,
   Check,
@@ -152,113 +153,164 @@ const maskCode = (code, fallback) => {
 };
 
 // Solo presentación: extrae del texto ya existente el beneficio principal (%, monto o MSI) para destacarlo.
-const getBenefitBadge = (cupon) => {
-  const text = `${cupon.title || ''} ${cupon.description || ''}`;
+const getBenefit = (cupon) => {
+  const text = `${cupon.title || ''} ${cleanDescription(cupon.description)}`;
   const msi = text.match(/(\d{1,2})\s*(?:MSI|meses sin intereses)/i);
-  if (msi) return Number(msi[1]) === 1 ? '1 mes sin intereses' : `${msi[1]} meses sin intereses`;
+  if (msi) return { big: msi[1], small: Number(msi[1]) === 1 ? 'mes sin intereses' : 'meses sin intereses' };
   const pct = text.match(/(\d{1,3})\s*%/);
-  if (pct) return `${pct[1]}% OFF`;
+  if (pct) return { big: `${pct[1]}%`, small: 'de descuento' };
   const amt = text.match(/\$\s?([\d.,]+)/);
-  if (amt) return `$${amt[1]} de descuento`;
+  if (amt) return { big: `$${amt[1]}`, small: 'de descuento' };
   return null;
 };
+
+// Logo del banco con respaldo limpio: si la imagen falta o falla, se muestra un ícono de banco.
+export function BankLogo({ bank, className = '' }) {
+  const [failed, setFailed] = useState(false);
+  const src = bank?.logoUrl || bank?.logo;
+  if (!src || failed) {
+    return (
+      <span className={`inline-flex items-center justify-center ${className}`} data-testid="bank-logo-fallback">
+        <Building2 className="w-7 h-7 text-[#2968C8]" aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      className={`object-contain ${className}`}
+      loading="lazy"
+      data-testid="bank-logo"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryBadge, reaction, counts, onReact, onCopy, isLight = true }) {
   const isBank = variant === 'bank';
   const minPurchase = formatMoney(cupon.min_purchase);
   const maxDiscount = formatMoney(cupon.max_discount);
-  const conditions = [];
-  if (minPurchase && Number(cupon.min_purchase) > 0) conditions.push(`Compra mínima: ${minPurchase}`);
-  if (maxDiscount && Number(cupon.max_discount) > 0) conditions.push(`Descuento máximo: ${maxDiscount}`);
+  const hasMin = Boolean(minPurchase) && Number(cupon.min_purchase) > 0;
+  const hasMax = Boolean(maxDiscount) && Number(cupon.max_discount) > 0;
 
   const title = cupon.title || (isBank ? 'Promoción bancaria' : 'Cupón de descuento');
   const brandName = isBank ? bank?.name || 'Banco' : 'Mercado Libre';
-  const benefit = getBenefitBadge(cupon);
+  const benefit = getBenefit(cupon);
+  const description = cleanDescription(cupon.description);
+  const brandColor = isBank ? bank?.color || '#2968C8' : '#FFE600';
+  const onBrand = isBank ? '#FFFFFF' : '#333333';
+  const notchBg = isLight ? '#FFFFFF' : '#171717';
 
   const t = isLight
     ? {
-        card: 'bg-white border-[#E6E6E6] hover:shadow-[0_2px_8px_rgba(0,0,0,0.15)]',
+        card: 'bg-white border-[#D9D9D9] hover:shadow-[0_3px_10px_rgba(0,0,0,0.18)]',
         title: 'text-[#333333]',
         muted: 'text-[#666666]',
         line: 'border-[#E6E6E6]',
-        box: 'bg-[#F5F5F5] border-[#E6E6E6]',
-        logo: 'bg-white border-[#E6E6E6]',
-        link: 'text-[#2968C8]',
-        green: 'text-[#00783a] bg-[#E8F5EE]',
+        cell: 'bg-[#F7F7F7] border-[#E6E6E6]',
+        code: 'bg-[#FFFBE0] border-[#C9A800]',
+        logo: 'bg-white border-white/70',
         react: 'bg-white border-[#E6E6E6] text-[#333333] hover:border-[#3483FA]',
         like: 'bg-[#E3EDFB] border-[#3483FA] text-[#1f55a8]',
         heart: 'bg-[#FDEBF0] border-[#E0457B] text-[#B3265A]',
       }
     : {
-        card: 'bg-neutral-900 border-neutral-700 hover:shadow-lg',
+        card: 'bg-neutral-900 border-neutral-600 hover:shadow-lg',
         title: 'text-neutral-50',
         muted: 'text-neutral-400',
         line: 'border-neutral-700',
-        box: 'bg-neutral-800 border-neutral-700',
-        logo: 'bg-white border-neutral-600',
-        link: 'text-[#8dbdff]',
-        green: 'text-[#3ddc84] bg-[#3ddc84]/10',
+        cell: 'bg-neutral-800 border-neutral-700',
+        code: 'bg-[#FFE600]/10 border-[#FFE600]/60',
+        logo: 'bg-white border-white/70',
         react: 'bg-neutral-800 border-neutral-700 text-neutral-100 hover:border-[#8dbdff]',
         like: 'bg-[#3483FA]/20 border-[#8dbdff] text-[#cfe3ff]',
         heart: 'bg-pink-500/15 border-pink-400 text-pink-200',
       };
 
+  const notch = (side) => (
+    <span
+      aria-hidden="true"
+      className={`absolute top-0 -translate-y-1/2 w-6 h-6 rounded-full border ${side === 'l' ? '-left-3' : '-right-3'} ${isLight ? 'border-[#D9D9D9]' : 'border-neutral-600'}`}
+      style={{ backgroundColor: notchBg }}
+    />
+  );
+
   return (
     <article
       aria-label={`${title} — ${brandName}`}
-      className={`h-full rounded-lg overflow-hidden border flex flex-col transition-shadow ${t.card}`}
+      data-testid="coupon-card"
+      data-variant={isBank ? 'bank' : 'ml'}
+      className={`h-full rounded-xl overflow-hidden border flex flex-col transition-shadow ${t.card}`}
     >
-      {/* Marca + vigencia */}
-      <div className="flex items-center gap-3 px-4 pt-4">
-        <div className={`w-12 h-12 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0 ${t.logo}`}>
-          {isBank ? (
-            bank?.logo ? (
-              <img src={bank.logo} alt="" className="w-full h-full object-contain" loading="lazy" />
+      {/* Talón del cupón: marca + beneficio destacado */}
+      <div className="px-4 pt-3.5 pb-4" style={{ backgroundColor: brandColor, color: onBrand }}>
+        <div className="flex items-center gap-3">
+          <div className={`w-14 h-11 rounded-md border flex items-center justify-center overflow-hidden p-1 shrink-0 ${t.logo}`}>
+            {isBank ? (
+              <BankLogo bank={bank} className="w-full h-full" />
             ) : (
-              <Building2 className="w-6 h-6 text-[#2968C8]" aria-hidden="true" />
-            )
-          ) : (
-            <img
-              src={ML_LOGO}
-              alt=""
-              className="w-full h-full object-contain"
-              loading="lazy"
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = ML_LOGO_FALLBACK;
-              }}
-            />
-          )}
+              <img
+                src={ML_LOGO}
+                alt=""
+                className="w-full h-full object-contain"
+                loading="lazy"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = ML_LOGO_FALLBACK;
+                }}
+              />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <span className="block text-xs font-bold uppercase tracking-wide truncate">{brandName}</span>
+            <span className="block text-[11px] font-semibold uppercase tracking-wider opacity-90">
+              {isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}
+            </span>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <span className={`block text-xs font-semibold uppercase tracking-wide truncate ${t.muted}`}>{brandName}</span>
-          <span className={`block text-xs font-semibold ${t.link}`}>{isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}</span>
-        </div>
-        <div className="shrink-0">{expiryBadge}</div>
+        {benefit ? (
+          <p className="mt-3 flex items-baseline gap-2" data-testid="coupon-benefit">
+            <span className="text-4xl sm:text-[2.6rem] leading-none font-black tracking-tight">{benefit.big}</span>
+            <span className="text-sm font-bold uppercase leading-tight">{benefit.small}</span>
+          </p>
+        ) : (
+          <p className="mt-3 text-xl font-black leading-tight">{isBank ? 'Beneficio con tarjeta' : 'Cupón de descuento'}</p>
+        )}
+      </div>
+
+      {/* Perforación */}
+      <div className="relative h-0" aria-hidden="true">
+        {notch('l')}
+        {notch('r')}
+        <div className={`mx-5 border-t-2 border-dashed ${isLight ? 'border-[#CFCFCF]' : 'border-neutral-600'}`} />
       </div>
 
       {/* Detalle */}
-      <div className="flex-1 min-w-0 px-4 pt-3 pb-4 flex flex-col gap-3">
+      <div className="flex-1 min-w-0 px-4 pt-5 pb-4 flex flex-col gap-3">
         <h3 className={`text-base font-semibold leading-snug line-clamp-2 ${t.title}`}>{title}</h3>
+        {description && <p className={`text-sm leading-snug line-clamp-2 ${t.muted}`}>{description}</p>}
 
-        {benefit && (
-          <span className={`self-start inline-flex items-center px-2 py-0.5 rounded text-sm font-semibold ${t.green}`}>{benefit}</span>
-        )}
-
-        {(conditions.length > 0 || cupon.description) && (
-          <ul className={`text-sm leading-snug space-y-0.5 ${t.muted}`}>
-            {conditions.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-            {cupon.description && <li className="line-clamp-2">{cupon.description}</li>}
-          </ul>
-        )}
+        <dl className="grid grid-cols-3 gap-2 text-center" data-testid="coupon-terms">
+          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
+            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Compra mín.</dt>
+            <dd className={`text-sm font-bold ${t.title}`}>{hasMin ? minPurchase : 'Sin mínimo'}</dd>
+          </div>
+          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
+            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Tope</dt>
+            <dd className={`text-sm font-bold ${t.title}`}>{hasMax ? maxDiscount : 'Sin tope'}</dd>
+          </div>
+          <div className={`rounded-md border px-1.5 py-1.5 ${t.cell}`}>
+            <dt className={`text-[10px] font-semibold uppercase tracking-wide ${t.muted}`}>Vigencia</dt>
+            <dd className={`text-sm font-bold ${t.title} flex justify-center`}>{expiryBadge || 'Consulta en ML'}</dd>
+          </div>
+        </dl>
 
         {cupon.code && (
-          <div className={`rounded-md border border-dashed px-3 py-2 flex items-center justify-between gap-2 ${t.box}`}>
+          <div className={`rounded-lg border-2 border-dashed px-3 py-2 flex items-center justify-between gap-2 ${t.code}`}>
             <div className="min-w-0">
-              <span className={`block text-[11px] font-semibold uppercase tracking-wider ${t.muted}`}>Código</span>
-              <span className={`block font-mono font-bold text-lg tracking-widest truncate ${t.title}`}>{maskCode(cupon.code)}</span>
+              <span className={`block text-[11px] font-semibold uppercase tracking-wider ${t.muted}`}>Tu código</span>
+              <span className={`block font-mono font-black text-xl tracking-widest truncate ${t.title}`}>{maskCode(cupon.code)}</span>
             </div>
             <span className={`text-[11px] text-right leading-tight ${t.muted}`}>Se muestra completo<br />al copiarlo</span>
           </div>
@@ -267,10 +319,10 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
         <button
           type="button"
           onClick={onCopy}
-          className="mt-auto w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#3483FA] hover:bg-[#2968C8] active:scale-[0.99] text-white font-semibold text-sm py-2.5 px-4 rounded-md transition-colors"
+          className="mt-auto w-full min-h-[46px] inline-flex items-center justify-center gap-2 bg-[#3483FA] hover:bg-[#2968C8] active:scale-[0.99] text-white font-bold text-sm py-2.5 px-4 rounded-md transition-colors"
         >
           {cupon.code ? <Copy className="w-4 h-4 shrink-0" aria-hidden="true" /> : <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />}
-          <span>{cupon.code ? 'Copiar código y usarlo' : 'Ver promoción'}</span>
+          <span>{cupon.code ? 'Copiar código e ir a comprar' : 'Ver promoción e ir a comprar'}</span>
         </button>
       </div>
 
