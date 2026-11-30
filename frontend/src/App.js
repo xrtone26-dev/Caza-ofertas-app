@@ -672,14 +672,14 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
 
   const content = (
     <div
-      className={immersive ? 'fixed inset-0 z-[90] bg-neutral-950 flex items-center justify-center overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:gap-6' : 'flex items-center justify-center gap-4 w-full'}
+      className={immersive ? 'fixed inset-0 z-[90] bg-neutral-950 flex items-center justify-center overflow-hidden box-border p-1.5 sm:p-2 [@media(min-width:768px)_and_(min-height:600px)]:gap-6' : 'flex items-center justify-center gap-4 w-full'}
       data-testid={immersive ? 'video-fullscreen' : 'video-feed-wrap'}
       role={immersive ? 'dialog' : undefined}
       aria-label={immersive ? 'Videos' : undefined}
     >
       <div
         className={immersive
-          ? 'relative h-full w-full [@media(min-width:768px)_and_(min-height:600px)]:w-auto [@media(min-width:768px)_and_(min-height:600px)]:aspect-[9/16] [@media(min-width:768px)_and_(min-height:600px)]:max-w-full bg-black overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:shadow-[0_0_60px_rgba(0,0,0,0.8)]'
+          ? 'relative box-border h-full w-full max-w-full max-h-[100dvh] rounded-2xl [@media(min-width:768px)_and_(min-height:600px)]:w-auto [@media(min-width:768px)_and_(min-height:600px)]:aspect-[9/16] bg-black overflow-hidden [@media(min-width:768px)_and_(min-height:600px)]:shadow-[0_0_60px_rgba(0,0,0,0.8)]'
           : 'relative w-full max-w-[420px] h-[min(calc(100dvh-230px),760px)] min-h-[440px] rounded-3xl overflow-hidden border-4 border-black bg-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]'}
       >
         <div
@@ -3421,7 +3421,11 @@ function App() {
       </header>
     ) : (
       <header className={`sticky ${isGamesView ? 'top-0' : 'top-[64px]'} z-[65] bg-[#FFE600] shadow-sm shrink-0`}>
-        <div className="container mx-auto px-4 pt-2.5 pb-1.5 flex items-center gap-6">
+        {/* Esquina superior derecha del encabezado (fija junto con la barra). El buscador reserva este espacio. */}
+        {!isGamesView && (
+          <div className="absolute top-2 right-3 lg:right-5 z-10" data-testid="header-controls-corner">{renderHeaderControls()}</div>
+        )}
+        <div className={`container mx-auto px-4 pt-2.5 pb-1.5 flex items-center gap-6 ${isGamesView ? '' : 'pr-[120px]'}`}>
           <button
             type="button"
             onClick={() => navigate('inicio')}
@@ -3442,7 +3446,6 @@ function App() {
             <span aria-hidden="true">📲</span> Ofertas por WhatsApp
           </a>
           )}
-          <div className="ml-auto">{renderHeaderControls()}</div>
         </div>
         <nav aria-label="Secciones" className={isGamesView ? '[@media(max-height:560px)]:hidden' : undefined}>
           <ul className="container mx-auto px-4 flex flex-wrap items-stretch gap-x-1">
