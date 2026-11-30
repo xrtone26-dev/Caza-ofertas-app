@@ -106,13 +106,13 @@ const TETRIS_COLS = 10;
 const TETRIS_ROWS = 20;
 const TETRIS_HIDDEN_ROWS = 2;
 const TETRIS_SHAPES = {
-  I: { shape: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], color: '#4fb8c9' },
-  J: { shape: [[1,0,0],[1,1,1],[0,0,0]], color: '#5b83e6' },
-  L: { shape: [[0,0,1],[1,1,1],[0,0,0]], color: '#e8964f' },
-  O: { shape: [[1,1],[1,1]], color: '#e0bf4c' },
-  S: { shape: [[0,1,1],[1,1,0],[0,0,0]], color: '#5fc383' },
-  T: { shape: [[0,1,0],[1,1,1],[0,0,0]], color: '#a47be0' },
-  Z: { shape: [[1,1,0],[0,1,1],[0,0,0]], color: '#e06c6c' }
+  I: { shape: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], color: '#22d3ee' },
+  J: { shape: [[1,0,0],[1,1,1],[0,0,0]], color: '#3b82f6' },
+  L: { shape: [[0,0,1],[1,1,1],[0,0,0]], color: '#fb923c' },
+  O: { shape: [[1,1],[1,1]], color: '#facc15' },
+  S: { shape: [[0,1,1],[1,1,0],[0,0,0]], color: '#4ade80' },
+  T: { shape: [[0,1,0],[1,1,1],[0,0,0]], color: '#a855f7' },
+  Z: { shape: [[1,1,0],[0,1,1],[0,0,0]], color: '#f43f5e' }
 };
 
 // Paleta descansada de 2048 (sin blancos quemados ni neones) con texto de buen contraste.
@@ -136,6 +136,20 @@ const GAMES_CSS = `
 @keyframes gz-pop{0%{transform:scale(.84)}60%{transform:scale(1.06)}100%{transform:scale(1)}}
 .gz-pop{animation:gz-pop .16s ease-out}
 .gz-cell{box-shadow:inset 0 2px 0 rgba(255,255,255,.2),inset 0 -3px 0 rgba(0,0,0,.22),inset 0 0 0 1px rgba(0,0,0,.18)}
+.gz-block{border-radius:4px;background-image:linear-gradient(140deg,rgba(255,255,255,.5) 0%,rgba(255,255,255,.08) 38%,rgba(0,0,0,0) 55%,rgba(0,0,0,.32) 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.55),inset 1.5px 0 0 rgba(255,255,255,.25),inset 0 -2.5px 0 rgba(0,0,0,.3),inset -1.5px 0 0 rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.55),0 0 7px -1px var(--gz-glow,transparent)}
+@keyframes gz-lockpop{0%{transform:scale(1.18);filter:brightness(1.6)}100%{transform:scale(1);filter:none}}
+@keyframes gz-rotpop-a{0%{transform:scale(.8) rotate(-8deg)}100%{transform:none}}
+@keyframes gz-rotpop-b{0%{transform:scale(.8) rotate(-8deg)}100%{transform:none}}
+.gz-lock{animation:gz-lockpop .22s ease-out}
+.gz-rot-a{animation:gz-rotpop-a .14s ease-out}
+.gz-rot-b{animation:gz-rotpop-b .14s ease-out}
+@keyframes gz-rowflash{0%{opacity:0;transform:scaleY(.4)}18%{opacity:1;transform:scaleY(1.15);filter:brightness(2)}60%{opacity:.9;transform:scaleY(1)}100%{opacity:0;transform:scaleY(.2)}}
+@keyframes gz-spark{0%{opacity:1;transform:translate(0,0) scale(1)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.2) rotate(180deg)}}
+@keyframes gz-banner{0%{opacity:0;transform:translate(-50%,-30%) scale(.5)}20%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}35%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1;transform:translate(-50%,-70%) scale(1)}100%{opacity:0;transform:translate(-50%,-110%) scale(1)}}
+.gz-rowflash{position:absolute;left:0;right:0;pointer-events:none;background:linear-gradient(90deg,rgba(255,255,255,0),#fff 20%,#fff 80%,rgba(255,255,255,0));box-shadow:0 0 18px 4px rgba(255,255,255,.85);animation:gz-rowflash .55s ease-out forwards;z-index:5}
+.gz-spark{position:absolute;pointer-events:none;border-radius:2px;animation:gz-spark .6s ease-out forwards;z-index:6}
+.gz-banner{position:absolute;left:50%;z-index:8;pointer-events:none;white-space:nowrap;font-weight:900;letter-spacing:.08em;color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.6),0 0 14px rgba(250,204,21,.9);animation:gz-banner 1s ease-out forwards}
+@media (prefers-reduced-motion:reduce){.gz-lock,.gz-rot-a,.gz-rot-b,.gz-rowflash,.gz-spark{animation:none}.gz-banner{animation:none;opacity:1;transform:translate(-50%,-50%)}}
 .gz-pad{transition:transform .08s ease,background-color .15s ease;-webkit-tap-highlight-color:transparent}
 .gz-pad:active{transform:scale(.93)}
 .gz-hud{background:rgba(15,21,36,.72);border:1px solid #2b3550}
@@ -369,6 +383,22 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   const [tetrisCombo, setTetrisCombo] = useState(0);
   const [isTetrisPaused, setIsTetrisPaused] = useState(false);
   const [isFastDropping, setIsFastDropping] = useState(false); 
+  // Efectos visuales de Tetris (no afectan la lógica): línea completada, pieza fijada, rotación.
+  const [tetrisClearFx, setTetrisClearFx] = useState(null);
+  const [tetrisLockFx, setTetrisLockFx] = useState(null);
+  const [tetrisRotTick, setTetrisRotTick] = useState(0);
+  useEffect(() => {
+    if (!tetrisClearFx) return undefined;
+    const t = setTimeout(() => setTetrisClearFx(null), 1000);
+    return () => clearTimeout(t);
+  }, [tetrisClearFx]);
+  useEffect(() => {
+    if (!tetrisLockFx) return undefined;
+    const t = setTimeout(() => setTetrisLockFx(null), 260);
+    return () => clearTimeout(t);
+  }, [tetrisLockFx]);
+  const tetrisShapeRef = tetrisCurrent && tetrisCurrent.shape;
+  useEffect(() => { if (tetrisShapeRef) setTetrisRotTick((n) => n + 1); }, [tetrisShapeRef]);
   const tetrisBagRef = useRef([]);
 
   // Estados Memoria
@@ -1058,6 +1088,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     }
 
     let linesCleared = 0;
+    const clearedRows = [];
+    newGrid.forEach((row, rIdx) => { if (rIdx >= TETRIS_HIDDEN_ROWS && row.every((cell) => cell !== null)) clearedRows.push({ r: rIdx - TETRIS_HIDDEN_ROWS, cells: [...row] }); });
     let filteredGrid = newGrid.filter((row, rIdx) => {
       const isFull = row.every(cell => cell !== null);
       if (isFull && rIdx >= TETRIS_HIDDEN_ROWS) linesCleared++;
@@ -1079,6 +1111,15 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       newCombo = 0;
     }
 
+    if (linesCleared > 0) {
+      setTetrisClearFx({ id: Date.now(), n: linesCleared, combo: newCombo, rows: clearedRows });
+    } else {
+      const lockSet = [];
+      for (let rr = 0; rr < tetrisCurrent.shape.length; rr++) for (let cc = 0; cc < tetrisCurrent.shape[rr].length; cc++) {
+        if (tetrisCurrent.shape[rr][cc]) lockSet.push(`${tetrisCurrent.y + rr - TETRIS_HIDDEN_ROWS}-${tetrisCurrent.x + cc}`);
+      }
+      setTetrisLockFx({ id: Date.now(), set: lockSet });
+    }
     const newLines = tetrisLines + linesCleared;
     const newLevel = Math.floor(newLines / 10) + 1;
     if (newLevel > tetrisLevel) playSoundEffect('win');
@@ -2105,11 +2146,14 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
   // Tetris: celdas cuadradas calculadas con el espacio libre (paneles laterales y botones incluidos).
   const tetrisWide = vp.w >= 640;
-  const tetrisSides = (tetrisWide ? 2 * 112 + 2 * 24 : 2 * 56 + 2 * 6) + (landscape ? 2 * 76 : 0);
+  // Teléfono/tablet vertical: HOLD y NEXT pasan a una franja compacta sobre el tablero para que este use todo el ancho.
+  const tetrisStrip = isMobile && !landscape;
+  const tetrisStripH = tetrisStrip ? 62 : 0;
+  const tetrisSides = tetrisStrip ? 0 : (tetrisWide ? 2 * 112 + 2 * 24 : 2 * 56 + 2 * 6) + (landscape ? 2 * 76 : 0);
   const tetrisCtrlH = isMobile && !landscape ? 80 : 0;
   const tetrisCell = clampN(
-    Math.floor(Math.min((bw - 16 - tetrisSides - 20) / TETRIS_COLS, (bh - 56 - tetrisCtrlH - 14 - 20) / TETRIS_ROWS)),
-    9, 30
+    Math.floor(Math.min((bw - 16 - tetrisSides - 20) / TETRIS_COLS, (bh - 56 - tetrisCtrlH - tetrisStripH - 14 - 20) / TETRIS_ROWS)),
+    9, exclusive ? 42 : 30
   );
 
   // 2048: tablero cuadrado que cabe junto al D-pad (abajo en vertical, al costado en horizontal).
@@ -2859,36 +2903,72 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                   }
                 }
 
+                const activeSet = new Set();
+                if (tetrisCurrent) {
+                  for (let rr = 0; rr < tetrisCurrent.shape.length; rr++) for (let cc = 0; cc < tetrisCurrent.shape[rr].length; cc++) {
+                    if (tetrisCurrent.shape[rr][cc]) activeSet.add(`${tetrisCurrent.y + rr - TETRIS_HIDDEN_ROWS}-${tetrisCurrent.x + cc}`);
+                  }
+                }
+                const lockSet = tetrisLockFx ? new Set(tetrisLockFx.set) : null;
+                const miniPiece = (piece, px) => (
+                  <div className="grid gap-px" style={{ gridTemplateColumns: `repeat(${piece.shape[0].length}, ${px}px)` }}>
+                    {piece.shape.map((row, ri) => row.map((cell, ci) => (
+                      <div key={`${ri}-${ci}`} className={cell ? 'gz-block' : ''} style={{ width: px, height: px, backgroundColor: cell ? piece.color : 'transparent', '--gz-glow': piece.color }} />
+                    )))}
+                  </div>
+                );
+                const fx = tetrisClearFx;
+                const fxStrong = fx && fx.n >= 4;
                 return (
                   <div className={`w-full h-full flex ${landscape ? 'flex-row' : 'flex-col'} items-center justify-center gap-2 px-2 pb-2 pt-12 sm:pt-14 select-none touch-none relative`}>
                     {isTetrisPaused && renderUnifiedPauseOverlay(() => setIsTetrisPaused(false), () => setGamePhase('menu'))}
                     
                     {isMobile && landscape && renderTetrisControls('left')}
-                    <div className="flex flex-row items-stretch justify-center gap-1 sm:gap-6 max-w-full relative z-10 min-h-0">
+                    <div className={`flex ${tetrisStrip ? 'flex-col items-center gap-2' : 'flex-row items-start justify-center gap-1 sm:gap-6'} max-w-full relative z-10 min-h-0`}>
+                      {tetrisStrip && (
+                        <div data-testid="tetris-strip" className="flex items-center justify-center gap-2 w-full" style={{ height: tetrisStripH - 8 }}>
+                          <div className="flex items-center gap-1.5 bg-[#161e31]/90 border border-[#2b3550] rounded-xl px-2 h-full">
+                            <span className="font-black text-yellow-400 uppercase text-[10px] [writing-mode:vertical-rl] rotate-180">HOLD</span>
+                            <div className="w-11 h-11 bg-black/50 rounded-lg flex items-center justify-center border border-neutral-800">
+                              {tetrisHold ? miniPiece(tetrisHold, 9) : <span className="text-[8px] text-neutral-500 uppercase">Vacío</span>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 bg-[#161e31]/90 border border-[#2b3550] rounded-xl px-2 h-full">
+                            <span className="font-black text-yellow-400 uppercase text-[10px] [writing-mode:vertical-rl] rotate-180">NEXT</span>
+                            {tetrisQueue.slice(0, 3).map((piece, idx) => (
+                              <div key={idx} className="w-11 h-11 bg-black/50 rounded-lg flex items-center justify-center border border-neutral-800">{miniPiece(piece, idx === 0 ? 9 : 8)}</div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {/* Panel Izquierdo (Hold) */}
+                      {!tetrisStrip && (
                       <div className="flex flex-col gap-2 w-14 sm:w-28 bg-[#161e31]/90 p-1 sm:p-3 rounded-xl sm:rounded-2xl border border-[#2b3550] text-white text-[10px] sm:text-xs">
                         <span className="font-black text-yellow-400 uppercase tracking-normal sm:tracking-widest text-center text-[9px] sm:text-xs w-full block">HOLD</span>
                         <div className="w-10 h-10 sm:w-20 sm:h-20 bg-black/50 rounded-lg sm:rounded-xl mx-auto flex items-center justify-center border border-neutral-800 p-1 sm:p-2">
                           {tetrisHold ? (
                             <div className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${tetrisHold.shape[0].length}, 1fr)` }}>
                               {tetrisHold.shape.map((row, ri) => row.map((cell, ci) => (
-                                <div key={`${ri}-${ci}`} className={`w-2 h-2 sm:w-3.5 sm:h-3.5 rounded-sm ${cell ? '' : 'opacity-0'}`} style={{ backgroundColor: cell ? tetrisHold.color : 'transparent' }} />
+                                <div key={`${ri}-${ci}`} className={`w-2 h-2 sm:w-3.5 sm:h-3.5 ${cell ? 'gz-block' : 'opacity-0'}`} style={{ backgroundColor: cell ? tetrisHold.color : 'transparent' }} />
                               )))}
                             </div>
                           ) : <span className="text-[7px] sm:text-[10px] text-neutral-500 uppercase tracking-widest">Vacío</span>}
                         </div>
+                        {!gameFill && (<>
                         <div className="pt-2 border-t border-neutral-800 space-y-1 mt-auto">
                           <p className="text-[8px] sm:text-[10px] text-neutral-400">Pts: <span className="text-yellow-400 font-black block sm:inline">{score}</span></p>
                           <p className="text-[8px] sm:text-[10px] text-neutral-400">Niv: <span className="text-yellow-400 font-black">{tetrisLevel}</span></p>
                           <p className="text-[8px] sm:text-[10px] text-neutral-400">Lín: <span className="text-yellow-400 font-black">{tetrisLines}</span></p>
                         </div>
                         <button onClick={() => setIsTetrisPaused(true)} className="mt-1 sm:mt-auto py-1 bg-neutral-800 hover:bg-neutral-700 text-yellow-400 font-bold rounded-lg text-[9px] sm:text-xs">Pausa</button>
+                        </>)}
                       </div>
+                      )}
 
                       {/* Tablero Tetris Centrado */}
-                      <div className="bg-[#161e31] p-1 sm:p-2 rounded-2xl border-2 border-[#2b3550] shadow-2xl flex flex-col justify-center shrink-0 touch-none" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
+                      <div className={`bg-[#161e31] p-1 sm:p-2 rounded-2xl border-2 border-[#2b3550] shadow-2xl flex flex-col justify-center shrink-0 touch-none ${fx && fx.n >= 3 ? 'animate-shake' : ''}`} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
                         <div 
-                          className="grid bg-[#0c111c] rounded-xl overflow-hidden border border-[#243049]"
+                          className="grid bg-[#0c111c] rounded-xl overflow-hidden border border-[#243049] relative"
                           style={{ 
                             gridTemplateColumns: `repeat(${TETRIS_COLS}, minmax(0, 1fr))`, 
                             gridTemplateRows: `repeat(${TETRIS_ROWS}, minmax(0, 1fr))`,
@@ -2900,15 +2980,43 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                             <div 
                               key={`${r}-${c}`} 
                               className={`w-full h-full ${
-                                cell === 'ghost' ? 'border border-dashed border-white/25 bg-white/5 rounded-[3px]' : cell ? 'gz-cell' : 'border border-white/[0.035]'
+                                cell === 'ghost' ? 'border border-dashed border-white/25 bg-white/5 rounded-[3px]' : cell ? `gz-block ${activeSet.has(`${r}-${c}`) ? (tetrisRotTick % 2 ? 'gz-rot-a' : 'gz-rot-b') : ''} ${lockSet && lockSet.has(`${r}-${c}`) ? 'gz-lock' : ''}` : 'border border-white/[0.035]'
                               }`}
-                              style={{ backgroundColor: cell && cell !== 'ghost' ? cell : undefined }}
+                              style={cell && cell !== 'ghost' ? { backgroundColor: cell, '--gz-glow': cell } : undefined}
                             />
                           )))}
+                          {fx && (
+                            <>
+                              {fx.rows.map((row) => (
+                                <React.Fragment key={`fx-${fx.id}-${row.r}`}>
+                                  <div className="gz-rowflash" style={{ top: row.r * tetrisCell, height: tetrisCell }} />
+                                  {row.cells.map((col, ci) => [0, 1].map((k) => (
+                                    <span
+                                      key={`${ci}-${k}`}
+                                      className="gz-spark"
+                                      style={{
+                                        left: ci * tetrisCell + tetrisCell / 3, top: row.r * tetrisCell + tetrisCell / 3,
+                                        width: Math.max(4, tetrisCell / 3), height: Math.max(4, tetrisCell / 3), backgroundColor: col,
+                                        '--dx': `${(((ci * 53 + k * 29 + row.r * 7) % 100) - 50) * (fxStrong ? 2.2 : 1.4)}px`,
+                                        '--dy': `${-(20 + ((ci * 31 + k * 17) % 70)) * (fxStrong ? 1.6 : 1)}px`,
+                                      }}
+                                    />
+                                  )))}
+                                </React.Fragment>
+                              ))}
+                              {fx.n >= 2 && (
+                                <div className="gz-banner text-center" style={{ top: (fx.rows.reduce((a, rw) => a + rw.r, 0) / fx.rows.length + 0.5) * tetrisCell, fontSize: Math.max(16, tetrisCell * (fxStrong ? 1.1 : 0.85)) }}>
+                                  {['', '', 'DOBLE', 'TRIPLE', '¡TETRIS!'][Math.min(fx.n, 4)]}
+                                  {fx.combo > 1 && <div style={{ fontSize: '0.5em', color: '#fde047' }}>COMBO x{fx.combo}</div>}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
                       </div>
 
                       {/* Panel Derecho (Next) */}
+                      {!tetrisStrip && (
                       <div className="flex flex-col gap-2 w-14 sm:w-28 bg-[#161e31]/90 p-1 sm:p-3 rounded-xl sm:rounded-2xl border border-[#2b3550] text-white text-[10px] sm:text-xs">
                         <span className="font-black text-yellow-400 uppercase tracking-normal sm:tracking-widest text-center text-[9px] sm:text-xs w-full block">NEXT</span>
                         <div className="flex flex-col gap-1 sm:gap-2 overflow-y-auto max-h-[220px] sm:max-h-[340px] pr-1 custom-scrollbar">
@@ -2916,13 +3024,14 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                             <div key={idx} className="w-full h-10 sm:h-14 bg-black/50 rounded-lg sm:rounded-xl flex items-center justify-center border border-neutral-800 p-1">
                               <div className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${piece.shape[0].length}, 1fr)` }}>
                                 {piece.shape.map((row, ri) => row.map((cell, ci) => (
-                                  <div key={`${ri}-${ci}`} className={`w-1.5 h-1.5 sm:w-2.5 sm:h-2.5 rounded-sm ${cell ? '' : 'opacity-0'}`} style={{ backgroundColor: cell ? piece.color : 'transparent' }} />
+                                  <div key={`${ri}-${ci}`} className={`w-1.5 h-1.5 sm:w-2.5 sm:h-2.5 ${cell ? 'gz-block' : 'opacity-0'}`} style={{ backgroundColor: cell ? piece.color : 'transparent' }} />
                                 )))}
                               </div>
                             </div>
                           ))}
                         </div>
                       </div>
+                      )}
                     </div>
 
                     {isMobile && landscape && renderTetrisControls('right')}
