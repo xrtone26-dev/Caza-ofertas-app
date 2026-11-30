@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { ShareMenu, parseShareParams, clearShareParams } from './shareKit';
 import { Gamepad2, User, Trophy, Play, Pause, Sparkles, Volume2, VolumeX, RotateCcw, Clock, Lightbulb, Maximize, Minimize, Settings as SettingsIcon, Music, Zap, Award, BarChart3, Share2, Home, Calendar, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
@@ -236,9 +237,16 @@ function GameArt({ gameKey, className = '' }) {
 }
 
 export default function GamesZone({ currentUser, isLight, exclusive = false }) {
+  // Reto recibido por enlace compartido: ?reto=JUEGO&puntos=N (#/juegos). Abre ese juego directamente.
+  const [challenge, setChallenge] = useState(() => {
+    try {
+      const p = parseShareParams(window.location.search);
+      return p.game && GAME_LABELS[p.game] ? { game: p.game, score: p.score || 0 } : null;
+    } catch (e) { return null; }
+  });
   // Modo exclusivo (vista Juegos a pantalla completa): carga -> catálogo -> carga del juego -> juego.
   const [view, setView] = useState(exclusive ? 'loading' : 'game');
-  const [loadingTarget, setLoadingTarget] = useState(null);
+  const [loadingTarget, setLoadingTarget] = useState(() => (exclusive && challenge ? challenge.game : null));
   const [showRank, setShowRank] = useState(false);
   useEffect(() => {
     if (!exclusive || view !== 'loading') return undefined;
@@ -253,7 +261,9 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [showRank]);
-  const [activeGame, setActiveGame] = useState('2048'); 
+  const [activeGame, setActiveGame] = useState(() => (challenge ? challenge.game : '2048')); 
+  const [shareData, setShareData] = useState(null);
+  const dismissChallenge = () => { setChallenge(null); clearShareParams(); };
   const [gamePhase, setGamePhase] = useState('menu'); 
   const [isEffectsMuted, setIsEffectsMuted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -786,12 +796,13 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       detailText = ` (Líneas: ${tetrisLines}, Nivel: ${tetrisLevel})`;
     }
 
-    const text = `¡Conseguí ${finalScore} puntos en ${gameTitle}!${detailText} 🚀 ¿Puedes superarme? Juega ahora en: https://capibaraml.com`;
-    if (navigator.share) {
-      navigator.share({ title: 'CapiBaraML Games', text }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(text).then(() => alert('¡Puntaje detallado y enlace copiados al portapapeles!'));
-    }
+    // Menú con logos de redes; el enlace lleva a la zona de juegos con el reto (juego + puntaje a superar).
+    setShareData({
+      type: 'game',
+      item: {},
+      extra: { id: activeGame, score: finalScore, gameTitle, detail: detailText },
+      heading: 'Compartir mi puntaje',
+    });
   };
 
   const handleFinishGame = (finalScore, won = false) => {
@@ -2369,6 +2380,16 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
           <Trophy className="w-4 h-4 text-yellow-300" /> <span className="hidden sm:inline">Ranking</span>
         </button>
       </div>
+      {challenge && (
+        <div data-testid="challenge-banner" role="status" className="shrink-0 rounded-xl border-2 border-yellow-400 bg-gradient-to-r from-yellow-400/20 to-orange-500/20 px-3 py-2 flex items-center gap-2 sm:gap-3">
+          <span className="text-2xl" aria-hidden="true">🏆</span>
+          <p className={`flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug ${isLight ? 'text-gray-900' : 'text-neutral-100'}`}>
+            ¡Te retaron! Un amigo hizo <b className="text-orange-500">{challenge.score} puntos</b> en <b>{GAME_LABELS[challenge.game]}</b>. ¿Puedes superarlo?
+          </p>
+          <button type="button" data-testid="challenge-accept" onClick={() => { const g = challenge.game; dismissChallenge(); openGameFromHub(g); }} className="min-h-[40px] px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-black font-black text-xs whitespace-nowrap">Aceptar reto</button>
+          <button type="button" onClick={dismissChallenge} aria-label="Cerrar reto" className="min-h-[40px] min-w-[36px] rounded-lg bg-black/20 hover:bg-black/30 text-sm font-black">×</button>
+        </div>
+      )}
       <div className="flex-1 min-h-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3 content-center auto-rows-fr lg:auto-rows-auto lg:max-h-[460px] lg:my-auto" role="list" aria-label="Catálogo de juegos">
         {GAME_CARDS.map((g, i) => (
           <button
@@ -2399,6 +2420,16 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
 
   return (
     <div className={exclusive ? 'w-full flex-1 min-h-0 relative flex flex-col px-1 sm:px-3' : 'container mx-auto px-1 sm:px-4 mb-16 relative z-10'} data-games-exclusive={exclusive ? 'true' : undefined}>
+      <ShareMenu share={shareData} onClose={() => setShareData(null)} />
+      {exclusive && view === 'game' && challenge && (
+        <div data-testid="challenge-game-banner" role="status" className="absolute top-2 inset-x-2 sm:inset-x-6 z-[45] rounded-xl border-2 border-yellow-400 bg-black/85 text-white px-3 py-2 flex items-center gap-2 shadow-xl">
+          <span className="text-xl" aria-hidden="true">🏆</span>
+          <p className="flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug">
+            Reto: supera los <b className="text-yellow-300">{challenge.score} puntos</b> en <b>{GAME_LABELS[challenge.game]}</b>
+          </p>
+          <button type="button" onClick={dismissChallenge} aria-label="Cerrar reto" className="min-h-[36px] min-w-[36px] rounded-lg bg-white/15 hover:bg-white/25 text-sm font-black">×</button>
+        </div>
+      )}
       {exclusive && view === 'loading' && renderLoadingScreen()}
       {exclusive && view === 'hub' && renderHub()}
       

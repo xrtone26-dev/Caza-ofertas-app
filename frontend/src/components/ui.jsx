@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Heart,
   Search,
+  Share2,
   ThumbsUp,
   X,
 } from 'lucide-react';
@@ -153,7 +154,7 @@ const maskCode = (code, fallback) => {
 };
 
 // Solo presentación: extrae del texto ya existente el beneficio principal (%, monto o MSI) para destacarlo.
-const getBenefit = (cupon) => {
+export const getBenefit = (cupon) => {
   const text = `${cupon.title || ''} ${cleanDescription(cupon.description)}`;
   const msi = text.match(/(\d{1,2})\s*(?:MSI|meses sin intereses)/i);
   if (msi) return { big: msi[1], small: Number(msi[1]) === 1 ? 'mes sin intereses' : 'meses sin intereses' };
@@ -187,7 +188,7 @@ export function BankLogo({ bank, className = '' }) {
   );
 }
 
-const formatLongDate = (value) => {
+export const formatLongDate = (value) => {
   if (!value) return '';
   const d = new Date(value);
   if (isNaN(d.getTime())) return '';
@@ -202,7 +203,7 @@ const expiresToday = (value) => {
   return d.toDateString() === new Date().toDateString();
 };
 
-export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryBadge, reaction, counts, onReact, onCopy, isLight = true }) {
+export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryBadge, reaction, counts, onReact, onCopy, onShare, anchorId, isLight = true }) {
   const isBank = variant === 'bank';
   const minPurchase = formatMoney(cupon.min_purchase);
   const maxDiscount = formatMoney(cupon.max_discount);
@@ -247,6 +248,8 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
       aria-label={`${title} — ${brandName}`}
       data-testid="coupon-card"
       data-variant={isBank ? 'bank' : 'ml'}
+      id={anchorId ? `${isBank ? 'banco' : 'cupon'}-${anchorId}` : undefined}
+      data-share-anchor={anchorId ? `${isBank ? 'bank' : 'coupon'}:${anchorId}` : undefined}
       className={`h-full rounded-2xl overflow-hidden border-2 flex flex-col transition-shadow ${t.card}`}
       style={{ borderColor: `${brandColor}AA` }}
     >
@@ -255,6 +258,17 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
         <div className="flex items-center gap-2" data-testid="coupon-date">
           <span className={`text-xs font-bold whitespace-nowrap ${t.title}`}>{dateText || 'Vigencia limitada'}</span>
           <span className={`h-px flex-1 ${t.rule}`} aria-hidden="true" />
+          {onShare && (
+            <button
+              type="button"
+              onClick={onShare}
+              data-testid="coupon-share"
+              aria-label={`Compartir ${isBank ? 'promoción' : 'cupón'}: ${title}`}
+              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" /> Compartir
+            </button>
+          )}
         </div>
 
         {/* Beneficio principal */}
