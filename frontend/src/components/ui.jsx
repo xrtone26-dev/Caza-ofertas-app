@@ -1,6 +1,7 @@
 // src/components/ui.jsx
 // Piezas de interfaz compartidas (solo presentación: no consultan ni transforman datos).
 import React, { useEffect, useRef, useState } from 'react';
+import { track } from '../metrics';
 import { cleanDescription } from './bankCatalog';
 import {
   Building2,
@@ -512,7 +513,7 @@ export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fal
           href={link}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={onClose}
+          onClick={() => { track(coupon.type === 'bancario' ? 'bank_go' : 'coupon_go', coupon.code || coupon.title); onClose(); }}
           className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 bg-[#3483fa] hover:bg-[#2968c8] text-white font-black text-base rounded-2xl border-2 border-black"
         >
           Ir a Mercado Libre <ExternalLink className="w-5 h-5" aria-hidden="true" />

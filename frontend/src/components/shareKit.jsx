@@ -2,6 +2,7 @@
 // mensajes listos por tipo de contenido y menú con logos de redes (cupones, bancos,
 // ofertas, videos y juegos). No toca datos ni lógica de afiliados: solo arma enlaces y textos.
 import React, { useEffect, useRef, useState } from 'react';
+import { track } from '../metrics';
 import { createPortal } from 'react-dom';
 import { FaWhatsapp, FaTelegramPlane, FaFacebookMessenger, FaFacebookF, FaLink } from 'react-icons/fa';
 import { FaXTwitter } from 'react-icons/fa6';
@@ -62,7 +63,7 @@ export function parseShareParams(search) {
 export function clearShareParams() {
   try {
     const url = new URL(window.location.href);
-    ['cupon', 'banco', 'oferta', 'q', 'video', 'reto', 'puntos'].forEach((k) => url.searchParams.delete(k));
+    ['cupon', 'banco', 'oferta', 'q', 'video', 'reto', 'puntos', 'src', 'utm_source'].forEach((k) => url.searchParams.delete(k));
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   } catch { /* sin history */ }
 }
@@ -95,6 +96,18 @@ export function buildShareMessage(type, item = {}, extra = {}) {
   }
   return { text, url };
 }
+
+// Etiqueta el enlace con la red de envío (?src=whatsapp) para medir el origen de las visitas. El hash (#/seccion) no cambia.
+const SRC_OF_NETWORK = { copy: 'enlace' };
+export function tagShareUrl(url, network) {
+  if (!url || !network || String(url).includes('src=')) return url;
+  const src = SRC_OF_NETWORK[network] || network;
+  const i = String(url).indexOf('#');
+  const base = i >= 0 ? url.slice(0, i) : url;
+  const hash = i >= 0 ? url.slice(i) : '';
+  return `${base}${base.includes('?') ? '&' : '?'}src=${src}${hash}`;
+}
+const METRIC_SHARE_TYPE = { coupon: 'cupon', bank: 'banco', product: 'oferta', exclusive: 'oferta', video: 'video', game: 'reto' };
 
 const isMobileUA = () => /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '');
 
@@ -158,6 +171,7 @@ export function ShareMenu({ share, onClose }) {
   const [notice, setNotice] = useState('');
   const closeRef = useRef(null);
   useEffect(() => { setNotice(''); }, [share]);
+  useEffect(() => { if (share) track('share_open', METRIC_SHARE_TYPE[share.type] || share.type); }, [share]);
   useEffect(() => {
     if (!share) return undefined;
     // Esc cierra solo el menú de compartir (captura + stop) y no el modal o video que haya debajo.
@@ -170,7 +184,12 @@ export function ShareMenu({ share, onClose }) {
 
   const msg = buildShareMessage(share.type, share.item || {}, share.extra || {});
   const go = async (id) => {
-    const res = await openShareNetwork(id, msg);
+    const mType = METRIC_SHARE_TYPE[share.type] || share.type;
+    track('share_send', mType);
+    track('share_network', id === 'copy' ? 'enlace' : id);
+    if (share.type === 'game') track('challenge_share', share.extra && share.extra.id);
+    const tagged = tagShareUrl(msg.url, id);
+    const res = await openShareNetwork(id, { text: msg.text.split(msg.url).join(tagged), url: tagged });
     if (res) setNotice(res); else onClose();
   };
   const canNative = typeof navigator !== 'undefined' && typeof navigator.share === 'function' && isMobileUA();
@@ -218,7 +237,7 @@ export function ShareMenu({ share, onClose }) {
             <button
               type="button"
               data-share-network="native"
-              onClick={() => { navigator.share({ title: 'CapiBaraML', text: msg.text }).catch(() => {}); onClose(); }}
+              onClick={() => { track('share_send', METRIC_SHARE_TYPE[share.type] || share.type); track('share_network', 'nativo'); navigator.share({ title: 'CapiBaraML', text: msg.text.split(msg.url).join(tagShareUrl(msg.url, 'nativo')) }).catch(() => {}); onClose(); }}
               className="flex-1 min-h-[44px] rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold"
             >Más opciones…</button>
           )}

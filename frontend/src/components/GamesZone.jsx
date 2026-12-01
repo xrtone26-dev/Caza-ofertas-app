@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ShareMenu, parseShareParams, clearShareParams } from './shareKit';
+import { track, setPlayingGame } from '../metrics';
 import { Gamepad2, User, Trophy, Play, Pause, Sparkles, Volume2, VolumeX, RotateCcw, Clock, Lightbulb, Maximize, Minimize, Settings as SettingsIcon, Music, Zap, Award, BarChart3, Share2, Home, Calendar, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
@@ -2386,7 +2387,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
           <p className={`flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug ${isLight ? 'text-gray-900' : 'text-neutral-100'}`}>
             ¡Te retaron! Un amigo hizo <b className="text-orange-500">{challenge.score} puntos</b> en <b>{GAME_LABELS[challenge.game]}</b>. ¿Puedes superarlo?
           </p>
-          <button type="button" data-testid="challenge-accept" onClick={() => { const g = challenge.game; dismissChallenge(); openGameFromHub(g); }} className="min-h-[40px] px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-black font-black text-xs whitespace-nowrap">Aceptar reto</button>
+          <button type="button" data-testid="challenge-accept" onClick={() => { const g = challenge.game; track('challenge_accept', g); dismissChallenge(); openGameFromHub(g); }} className="min-h-[40px] px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-black font-black text-xs whitespace-nowrap">Aceptar reto</button>
           <button type="button" onClick={dismissChallenge} aria-label="Cerrar reto" className="min-h-[40px] min-w-[36px] rounded-lg bg-black/20 hover:bg-black/30 text-sm font-black">×</button>
         </div>
       )}
@@ -2417,6 +2418,19 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       </div>
     </div>
   );
+
+  // Métricas: inicio/fin de cada partida y tiempo de juego real (sin contar pausas ni pestaña oculta; el latido lo hace metrics.js).
+  const metricPlaying = view === 'game' && gamePhase === 'playing' && Boolean(activeGame);
+  useEffect(() => {
+    if (!metricPlaying) return undefined;
+    track('game_start', activeGame);
+    return () => track('game_end', activeGame);
+  }, [metricPlaying, activeGame]);
+  const metricPaused = is2048Paused || isTetrisPaused || isMemoryPaused || isNinjaPaused;
+  useEffect(() => {
+    setPlayingGame(metricPlaying && !metricPaused ? activeGame : null);
+    return () => setPlayingGame(null);
+  }, [metricPlaying, metricPaused, activeGame]);
 
   return (
     <div className={exclusive ? 'w-full flex-1 min-h-0 relative flex flex-col px-1 sm:px-3' : 'container mx-auto px-1 sm:px-4 mb-16 relative z-10'} data-games-exclusive={exclusive ? 'true' : undefined}>

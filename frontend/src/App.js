@@ -88,6 +88,8 @@ import ProductDetailModal from './components/ProductDetailModal';
 import { SOCIAL_LINKS } from './siteConfig';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
+import { initMetrics, track } from './metrics';
+
 const API = BACKEND_URL;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // El backend conserva los productos 30 días (índice TTL en created_at) y es quien decide qué se sirve.
@@ -602,6 +604,17 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     if (el) el.scrollTop = idx * el.clientHeight;
   }, [videos]);
 
+  // Métricas: video visto (una vez por sesión y video, lo deduplica el servidor) y cambios de video.
+  const metricPrevVideoRef = useRef(null);
+  useEffect(() => {
+    const v = (videos || [])[currentIndex];
+    if (!v) return;
+    const label = v.title || v.id;
+    track('video_view', label);
+    if (metricPrevVideoRef.current !== null && metricPrevVideoRef.current !== label) track('video_change', label);
+    metricPrevVideoRef.current = label;
+  }, [currentIndex, videos]);
+
   useEffect(() => {
     if (!immersive || !onExit) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onExit(); };
@@ -682,7 +695,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
     // Se guarda solo al reaccionar (nunca al montar), para no pisar datos ya guardados.
     const next = { ...userReactions };
     if (userReactions[video.id] === type) delete next[video.id];
-    else next[video.id] = type;
+    else { next[video.id] = type; track('video_reaction', type); }
     setUserReactions(next);
     try { localStorage.setItem('CapiBaraVideoReactions', JSON.stringify(next)); } catch { /* sin almacenamiento */ }
   };
@@ -776,6 +789,7 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                   {video.buyUrl ? (
                     <a
                       href={video.buyUrl}
+                      onClick={() => track('video_cta', video.title || video.id)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="pointer-events-auto inline-flex max-w-full items-center gap-2 bg-[#FFEA00] hover:bg-yellow-300 text-black border-2 border-black rounded-full py-2 pl-3 pr-2 font-black text-xs uppercase tracking-tight min-h-[44px]"
@@ -1283,6 +1297,7 @@ function renderNewSection(products = []) {
               <div className="mt-2">
                 <a
                   href={promo.affiliate_link || promo.link || '#'}
+                  onClick={() => track('product_click', promo.title || 'promo')}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full flex items-center justify-center gap-2 bg-[#5578F4] hover:bg-blue-700 text-white font-black py-4 px-6 rounded-2xl text-sm uppercase tracking-wider transition-all shadow-[0_8px_20px_rgba(85,120,244,0.4)] hover:shadow-[0_8px_25px_rgba(85,120,244,0.6)] hover:-translate-y-1"
@@ -1382,6 +1397,10 @@ function App() {
   const categoriesMenuRef = useRef(null);
   const categoriesHoverAtRef = useRef(0);
   const [route, setRoute] = useState(() => parseHash(window.location.hash));
+  // Métricas: arranque del tracker (se desactiva solo en bots) y sección / categoría visitada.
+  useEffect(() => { initMetrics(API); }, []);
+  useEffect(() => { track('section_view', route.section || 'inicio'); }, [route.section]);
+  useEffect(() => { if (route.category) track('filter_use', `categoría · ${route.category}`); }, [route.category]);
   const mobileTab = route.section;
   const navigate = (section, category = null) => {
     setShowMoreSheet(false);
@@ -1619,6 +1638,23 @@ function App() {
   const setSelectedQuickFilter = (id) => navigate('productos', id === 'all' ? null : id);
   const [couponSearchTerm, setCouponSearchTerm] = useState(''); 
   const [bancarioSearchTerm, setBancarioSearchTerm] = useState('');
+  // Métricas: búsquedas en cupones/bancos (con pausa al escribir) y uso de filtros del catálogo.
+  useEffect(() => {
+    const t = couponSearchTerm.trim();
+    if (t.length < 2) return undefined;
+    const id = setTimeout(() => track('search', `cupones · ${t}`), 1200);
+    return () => clearTimeout(id);
+  }, [couponSearchTerm]);
+  useEffect(() => {
+    const t = bancarioSearchTerm.trim();
+    if (t.length < 2) return undefined;
+    const id = setTimeout(() => track('search', `bancos · ${t}`), 1200);
+    return () => clearTimeout(id);
+  }, [bancarioSearchTerm]);
+  useEffect(() => { if (payFilter) track('filter_use', `pago · ${payFilter}`); }, [payFilter]);
+  useEffect(() => { if (discountMin > 0) track('filter_use', `descuento mínimo · ${discountMin}`); }, [discountMin]);
+  useEffect(() => { if (onlyDiscount) track('filter_use', 'solo con descuento'); }, [onlyDiscount]);
+  useEffect(() => { if (onlyCoupon) track('filter_use', 'solo con cupón'); }, [onlyCoupon]);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [shareData, setShareData] = useState(null);
@@ -2190,6 +2226,7 @@ function App() {
             return (
               <div
                 key={cuponId}
+                data-mview={variant === 'bank' ? `bank_view|${resolveBank(cupon).name} · ${cupon.title}` : `coupon_view|${cupon.code || cupon.title}`}
                 className={`${list.length > 1 ? 'flex-[0_0_88%] sm:flex-[0_0_80%]' : 'flex-[0_0_100%]'} lg:flex-[0_0_calc(50%-12px)] xl:flex-[0_0_calc(33.333%-16px)] min-w-0`}
               >
                 <CouponCard
@@ -2201,8 +2238,8 @@ function App() {
                   expiryBadge={<CountdownTimer expiresAt={cupon.expires_at} />}
                   reaction={userReactions[cuponId]}
                   counts={counts}
-                  onReact={(type) => handleReaction(cuponId, type)}
-                  onCopy={() => handleCopiarIrMercadoLibre(cupon)}
+                  onReact={(type) => { if (userReactions[cuponId] !== type) track(variant === 'bank' ? 'bank_reaction' : 'coupon_reaction', type); handleReaction(cuponId, type); }}
+                  onCopy={() => { track(variant === 'bank' ? 'bank_copy' : 'coupon_copy', variant === 'bank' ? `${resolveBank(cupon).name} · ${cupon.title}` : (cupon.code || cupon.title)); handleCopiarIrMercadoLibre(cupon); }}
                   anchorId={cuponId}
                   onShare={() => {
                     const isBank = variant === 'bank';
@@ -2343,7 +2380,7 @@ function App() {
               id="bank-filter"
               data-testid="bank-filter"
               value={bankFilter}
-              onChange={(e) => setBankFilter(e.target.value)}
+              onChange={(e) => { if (e.target.value) track('filter_use', `banco · ${e.target.value}`); setBankFilter(e.target.value); }}
               className={`min-h-[44px] w-full sm:w-72 px-3 rounded-md border text-sm ${isLight ? 'bg-white border-gray-300 text-gray-800' : 'bg-neutral-900 border-neutral-700 text-neutral-100'}`}
             >
               <option value="">Todos los bancos</option>
@@ -2690,7 +2727,7 @@ function App() {
 
                     return (
                       <div key={pId} className="min-w-0" style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 380px' }}>
-                        <article id={`oferta-${pId}`} data-share-anchor={`product:${pId}`} className={`h-full flex flex-col relative rounded-lg overflow-hidden border transition-shadow ${
+                        <article id={`oferta-${pId}`} data-mview={`card_view|oferta · ${product.title}`} data-share-anchor={`product:${pId}`} className={`h-full flex flex-col relative rounded-lg overflow-hidden border transition-shadow ${
                           isLight ? 'bg-white border-[#E6E6E6] hover:shadow-[0_2px_8px_rgba(0,0,0,0.15)]' : 'bg-neutral-900 border-neutral-800 hover:shadow-lg'
                         }`}>
                           {isAuthenticated && (
@@ -2787,6 +2824,7 @@ function App() {
                               </button>
                               <a
                                 href={product.affiliate_link || product.link || product.url || '#'}
+                                onClick={() => track('product_click', product.title)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="w-full min-h-[44px] rounded-md bg-[#3483FA] hover:bg-[#2968C8] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
@@ -2938,7 +2976,7 @@ function App() {
 
                   return (
                     <div key={pId} className="flex-[0_0_100%] md:flex-[0_0_calc(50%-12px)] lg:flex-[0_0_calc(33.333%-16px)] min-w-0 flex">
-                      <div id={`oferta-${pId}`} data-share-anchor={`exclusive:${pId}`} className="w-full rounded-3xl shadow-xl transition-all duration-300 overflow-hidden flex flex-col border bg-white text-gray-900 border-gray-200 relative p-5 sm:p-6">
+                      <div id={`oferta-${pId}`} data-mview={`card_view|terminal · ${product.title || product.nombre}`} data-share-anchor={`exclusive:${pId}`} className="w-full rounded-3xl shadow-xl transition-all duration-300 overflow-hidden flex flex-col border bg-white text-gray-900 border-gray-200 relative p-5 sm:p-6">
                         
                         <button
                           onClick={handleShareProduct}
@@ -2997,6 +3035,7 @@ function App() {
                           </button>
                           <a 
                             href={product.affiliate_link || product.link || product.url || '#'} 
+                            onClick={() => track('terminal_click', product.title || product.nombre)}
                             target="_blank" 
                             rel="noopener noreferrer" 
                             className="w-full bg-[#2968C8] hover:bg-[#1f55a8] text-white py-3 rounded-xl font-bold text-center block transition-all shadow-md text-sm uppercase tracking-wide"
@@ -3122,6 +3161,7 @@ function App() {
 
   const handleHeaderSearch = (e) => {
     e.preventDefault();
+    if (productSearchInput.trim()) track('search', productSearchInput);
     setSearchTerm(productSearchInput);
     goToOffers();
   };
@@ -3143,6 +3183,7 @@ function App() {
     const pickSearch = (text) => {
       setProductSearchInput(text);
       setSearchTerm(text);
+      if (String(text).trim()) track('search', text);
       setSearchFocused(false);
       navigate('productos');
     };
@@ -3284,6 +3325,7 @@ function App() {
               <a
                 key={getSafeId(p) || p.title}
                 href={p.affiliate_link || p.link || p.url || '#'}
+                onClick={() => track('product_click', p.title)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`${tileClass} !min-h-0 gap-2`}

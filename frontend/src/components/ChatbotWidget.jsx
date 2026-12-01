@@ -19,6 +19,7 @@ import {
 } from "react-icons/fa";
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
+import { track, setBotActive } from '../metrics';
 import { toPublicProduct, toPublicCoupon, pickVisibleProducts, isCouponActive, detectBankQuery } from './chatPublicData';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
@@ -390,6 +391,13 @@ const filterStrictCatalog = (userText, catalog) => {
 
 export default function ChatbotWidget({ isLight, cupones, products, bankCupones, exclusiveProducts, onOpenTarget, isMobileDevice = false, hasBottomNav = false, compact = false }) {
   const [showChatWindow, setShowChatWindow] = useState(false);
+  // Métricas: aperturas del asistente y tiempo activo con la ventana abierta (el latido solo cuenta con la pestaña visible).
+  useEffect(() => {
+    if (!showChatWindow) return undefined;
+    track('bot_open');
+    setBotActive(true);
+    return () => setBotActive(false);
+  }, [showChatWindow]);
   // Cierre con Escape y sin scroll de fondo mientras el chat ocupa la pantalla en móvil.
   useEffect(() => {
     if (!showChatWindow) return undefined;
@@ -1023,8 +1031,10 @@ export default function ChatbotWidget({ isLight, cupones, products, bankCupones,
     return <div>{renderMessageTextWithFormat(text)}</div>;
   };
 
-  const processAndSendMessage = async (textToSend) => {
+  const processAndSendMessage = async (textToSend, source) => {
     if (!textToSend.trim()) return;
+    track('bot_message');
+    if (source === 'sugerencia') track('bot_suggestion', textToSend);
 
     const userText = textToSend.trim();
     const lowerText = normalizeStr(userText);
@@ -1452,28 +1462,28 @@ export default function ChatbotWidget({ isLight, cupones, products, bankCupones,
             >
               <button
                 type="button"
-                onClick={() => processAndSendMessage('¡Quiero un cupón de descuento urgente!')}
+                onClick={() => processAndSendMessage('¡Quiero un cupón de descuento urgente!', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-yellow-400 text-black font-black text-[11px] hover:bg-yellow-300 transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 🎟️ Cupones Hoy
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('Muéstrame las ofertas top')}
+                onClick={() => processAndSendMessage('Muéstrame las ofertas top', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-red-600 text-white font-black text-[11px] hover:bg-red-700 transition shadow-sm cursor-pointer flex items-center gap-1"
               >
                 <Flame size={12} /> Ofertas Top
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('¿Qué terminales Point de Mercado Pago me recomiendas?')}
+                onClick={() => processAndSendMessage('¿Qué terminales Point de Mercado Pago me recomiendas?', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-blue-600 text-white font-black text-[11px] hover:bg-blue-500 transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 💳 Terminales Point
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('Pásame sus redes oficiales y WhatsApp')}
+                onClick={() => processAndSendMessage('Pásame sus redes oficiales y WhatsApp', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-[#25D366] text-black font-black text-[11px] hover:bg-[#20bd5a] transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 💬 WhatsApp y Redes

@@ -1,7 +1,8 @@
 import React, { useState, useRef, useMemo } from 'react';
-import { X, Plus, Edit2, Trash2, Video, Copy, ShoppingCart, Image as ImageIcon, Star, Lock, Sparkles, CreditCard } from 'lucide-react';
+import { X, Plus, Edit2, Trash2, Video, Copy, ShoppingCart, Image as ImageIcon, Star, Lock, Sparkles, CreditCard, BarChart3 } from 'lucide-react';
 import axios from 'axios';
 import CouponsAdminBank from './CouponsAdminBank';
+import MetricsPanel from './MetricsPanel';
 
 export const decodeCoupon = (offer) => {
   let expires_at = offer.expires_at;
@@ -692,6 +693,17 @@ export default function AdminDashboard({
                 <Video size={18} /> Videos
               </button>
               <button
+                onClick={() => setAdminSection('metrics')}
+                data-testid="admin-tab-metrics"
+                className={`px-4 py-2 rounded-lg font-bold flex items-center gap-1.5 ${
+                  adminSection === 'metrics'
+                    ? 'bg-green-600 text-white shadow-lg'
+                    : 'bg-gray-200 text-gray-700'
+                }`}
+              >
+                <BarChart3 size={18} /> Métricas
+              </button>
+              <button
                 onClick={() => setAdminSection('security')}
                 className={`px-4 py-2 rounded-lg font-bold flex items-center gap-1.5 ${
                   adminSection === 'security'
@@ -702,6 +714,8 @@ export default function AdminDashboard({
                 <Lock size={18} /> Inicio de Sesión
               </button>
             </div>
+
+            {adminSection === 'metrics' && <MetricsPanel http={adminHttp} />}
 
             {adminSection === 'security' && (
               <div className="bg-gray-50 border-2 border-gray-300 rounded-xl p-6">

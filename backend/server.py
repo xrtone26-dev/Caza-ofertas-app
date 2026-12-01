@@ -924,4 +924,303 @@ async def delete_offer(offer_id: str):
         raise HTTPException(status_code=404, detail="Oferta no encontrada")
     return {"success": True, "message": "Oferta eliminada"}
 
+# ==========================================================================
+# MÉTRICAS / TELEMETRÍA (solo lectura desde el panel Admin)
+# ==========================================================================
+# Persistencia: contadores agregados por día (metrics_daily, _id=YYYY-MM-DD) y por mes (metrics_monthly, _id=YYYY-MM)
+# en MongoDB. NUNCA se crean índices TTL ni se borran estas colecciones (retención mínima 180 días; en la práctica indefinida).
+# Solo la colección auxiliar de deduplicación (metrics_seen) expira (48 h / 40 días), y no contiene métricas.
+METRICS_MIN_RETENTION_DAYS = 180
+METRIC_BATCH_MAX = 60
+METRIC_BODY_MAX = 20_000
+METRIC_IP_LIMIT = 240          # eventos por IP por minuto
+METRIC_KEY_MAX = 60
+METRIC_SECONDS_CAP = 60        # máximo de segundos que puede sumar un solo evento
+METRIC_BOT_UA_RE = re.compile(
+    r"bot|crawl|spider|slurp|headless|phantom|lighthouse|pingdom|uptime|monitor|facebookexternalhit|whatsapp|telegrambot|preview|curl|wget|python-requests|httpclient|go-http|axios/",
+    re.I,
+)
+
+# nombre -> opciones. detail: guarda desglose por clave; once: cuenta una vez por sesión+clave (anti-inflación);
+# secs: el valor enviado son segundos activos (se suma).
+METRIC_DEFS: Dict[str, Dict[str, bool]] = {
+    # tráfico y origen
+    "session_start": {"detail": True, "once": True},
+    "deep_link_open": {"detail": True, "once": True},
+    "section_view": {"detail": True},
+    # catálogo
+    "search": {"detail": True},
+    "filter_use": {"detail": True},
+    "card_view": {"detail": True, "once": True},
+    "product_modal_open": {"detail": True},
+    # cupones y bancos
+    "coupon_view": {"detail": True, "once": True},
+    "coupon_copy": {"detail": True},
+    "coupon_go": {"detail": True},
+    "coupon_reaction": {"detail": True},
+    "bank_view": {"detail": True, "once": True},
+    "bank_copy": {"detail": True},
+    "bank_go": {"detail": True},
+    "bank_reaction": {"detail": True},
+    # productos / ofertas / terminales
+    "product_click": {"detail": True},
+    "terminal_click": {"detail": True},
+    # videos
+    "video_view": {"detail": True, "once": True},
+    "video_change": {"detail": True},
+    "video_reaction": {"detail": True},
+    "video_cta": {"detail": True},
+    # compartidos
+    "share_open": {"detail": True},
+    "share_send": {"detail": True},
+    "share_network": {"detail": True},
+    # juegos
+    "game_start": {"detail": True},
+    "game_end": {"detail": True},
+    "challenge_share": {"detail": True},
+    "challenge_accept": {"detail": True},
+    "play_seconds": {"detail": True, "secs": True},
+    # asistente y tiempo activo
+    "bot_open": {"detail": False},
+    "bot_message": {"detail": False},
+    "bot_suggestion": {"detail": True},
+    "bot_seconds": {"detail": False, "secs": True},
+    "active_seconds": {"detail": False, "secs": True},
+}
+
+_metric_hits: Dict[str, List[float]] = {}
+_metrics_ready = False
+
+
+def _metric_key(raw: Any) -> str:
+    """Clave segura para un campo de Mongo: sin '.', sin '$', sin saltos, longitud acotada."""
+    s = str(raw if raw is not None else "").strip().lower()
+    s = re.sub(r"[\x00-\x1f]", " ", s)
+    s = s.replace(".", "·").replace("$", "").replace("\\", "/")
+    s = re.sub(r"\s+", " ", s).strip()[:METRIC_KEY_MAX]
+    return s or "(sin dato)"
+
+
+def _metric_day_month(now: Optional[datetime] = None):
+    now = now or datetime.utcnow()
+    # Día en hora de México (UTC-6, sin horario de verano desde 2022) para que "Hoy" coincida con el del dueño.
+    local = now - timedelta(hours=6)
+    return local.strftime("%Y-%m-%d"), local.strftime("%Y-%m")
+
+
+def _metric_ip_ok(ip: str, n: int) -> bool:
+    now = time.time()
+    hits = [t for t in _metric_hits.get(ip, []) if now - t < 60]
+    if len(hits) + n > METRIC_IP_LIMIT:
+        _metric_hits[ip] = hits
+        return False
+    hits.extend([now] * n)
+    _metric_hits[ip] = hits
+    if len(_metric_hits) > 5000:
+        for k in [k for k, v in _metric_hits.items() if not v or now - v[-1] > 60]:
+            _metric_hits.pop(k, None)
+    return True
+
+
+def _clean_metric_events(raw_events: Any) -> List[Dict[str, Any]]:
+    """Valida contra la allowlist. Devuelve [{name,key,value,sid}] limpios."""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(raw_events, list):
+        return out
+    for ev in raw_events[:METRIC_BATCH_MAX]:
+        if not isinstance(ev, dict):
+            continue
+        name = ev.get("e")
+        d = METRIC_DEFS.get(name) if isinstance(name, str) else None
+        if d is None:
+            continue
+        value = 1
+        if d.get("secs"):
+            try:
+                value = int(float(ev.get("v", 0)))
+            except (TypeError, ValueError):
+                continue
+            if value <= 0:
+                continue
+            value = min(value, METRIC_SECONDS_CAP)
+        key = _metric_key(ev.get("k")) if d.get("detail") else None
+        out.append({"name": name, "key": key, "value": value, "once": bool(d.get("once"))})
+    return out
+
+
+async def _ensure_metrics_indexes():
+    global _metrics_ready
+    if _metrics_ready:
+        return
+    try:
+        # Solo la colección de deduplicación expira. metrics_daily / metrics_monthly NO tienen TTL.
+        await db.metrics_seen.create_index("at", expireAfterSeconds=40 * 24 * 3600)
+        _metrics_ready = True
+    except Exception as e:
+        print(f"Error creando índice de metrics_seen: {e}")
+
+
+async def _metric_first_time(kind: str, scope: str, ident: str) -> bool:
+    """True solo la primera vez que se ve (kind, scope, ident). Usa _id único como cerrojo."""
+    try:
+        await db.metrics_seen.insert_one({"_id": f"{kind}|{scope}|{ident}", "at": datetime.utcnow()})
+        return True
+    except Exception:
+        return False
+
+
+async def _record_metric_events(events: List[Dict[str, Any]], sid: str, vid: str) -> int:
+    await _ensure_metrics_indexes()
+    day, month = _metric_day_month()
+    inc: Dict[str, int] = {}
+    accepted = 0
+    for ev in events:
+        name, key, value = ev["name"], ev["key"], ev["value"]
+        if ev["once"] and sid:
+            # Una vez por sesión + clave + día: recargas rápidas o re-renders no inflan.
+            if not await _metric_first_time("o", day, f"{sid}|{name}|{key}"):
+                continue
+        accepted += 1
+        inc[f"c.{name}"] = inc.get(f"c.{name}", 0) + value
+        if key is not None:
+            inc[f"k.{name}.{key}"] = inc.get(f"k.{name}.{key}", 0) + value
+    monthly_visitor = 0
+    if vid:
+        if await _metric_first_time("vd", day, vid):
+            inc["c.visitors"] = inc.get("c.visitors", 0) + 1
+        if await _metric_first_time("vm", month, vid):
+            monthly_visitor = 1
+    if not inc and not monthly_visitor:
+        return 0
+    daily_inc = dict(inc)
+    monthly_inc = {k: v for k, v in inc.items() if k != "c.visitors"}
+    if monthly_visitor:
+        monthly_inc["c.visitors"] = 1
+    now = datetime.utcnow()
+    if daily_inc:
+        await db.metrics_daily.update_one(
+            {"_id": day}, {"$inc": daily_inc, "$set": {"month": month, "updated_at": now}, "$setOnInsert": {"created_at": now}}, upsert=True)
+    if monthly_inc:
+        await db.metrics_monthly.update_one(
+            {"_id": month}, {"$inc": monthly_inc, "$set": {"updated_at": now}, "$setOnInsert": {"created_at": now}}, upsert=True)
+    return accepted
+
+
+async def _handle_metric_event(request: Request):
+    ua = request.headers.get("user-agent", "")
+    if METRIC_BOT_UA_RE.search(ua or ""):
+        return {"ok": True, "accepted": 0, "ignored": "bot"}
+    raw = await request.body()
+    if len(raw) > METRIC_BODY_MAX:
+        raise HTTPException(status_code=413, detail="Lote demasiado grande")
+    try:
+        import json as _json
+        data = _json.loads(raw.decode("utf-8") or "{}")
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Formato inválido")
+    events = _clean_metric_events(data.get("events"))
+    if not events:
+        return {"ok": True, "accepted": 0}
+    if not _metric_ip_ok(_client_ip(request), len(events)):
+        raise HTTPException(status_code=429, detail="Demasiados eventos")
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("sid", "")))[:40]
+    vid = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("vid", "")))[:40]
+    try:
+        accepted = await _record_metric_events(events, sid, vid)
+    except Exception as e:  # la telemetría jamás debe romper la app
+        print(f"Error guardando métricas: {e}")
+        return {"ok": False, "accepted": 0}
+    return {"ok": True, "accepted": accepted}
+
+
+@api_router.post("/metrics/event")
+async def post_metric_event(request: Request):
+    return await _handle_metric_event(request)
+
+
+@api_router.post("/api/metrics/event")
+async def post_metric_event_api(request: Request):
+    return await _handle_metric_event(request)
+
+
+def _merge_metric_doc(total: Dict[str, Any], doc: Dict[str, Any]) -> None:
+    for name, n in (doc.get("c") or {}).items():
+        total["c"][name] = total["c"].get(name, 0) + n
+    for name, keys in (doc.get("k") or {}).items():
+        bucket = total["k"].setdefault(name, {})
+        for key, n in keys.items():
+            bucket[key] = bucket.get(key, 0) + n
+
+
+def _empty_metric_total() -> Dict[str, Any]:
+    return {"c": {}, "k": {}}
+
+
+def _metric_range(period: str):
+    today = datetime.utcnow() - timedelta(hours=6)
+    days = {"today": 1, "7d": 7, "30d": 30}.get(period)
+    if not days:
+        return None, None
+    start = (today - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    return start, today.strftime("%Y-%m-%d")
+
+
+async def _metrics_payload(period: str, month: Optional[str], compare: Optional[str]):
+    month_re = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+    out: Dict[str, Any] = {
+        "period": period,
+        "min_retention_days": METRICS_MIN_RETENTION_DAYS,
+        "generated_at": datetime.utcnow().isoformat() + "Z",
+    }
+    months_docs = await db.metrics_monthly.find({}).sort("_id", 1).to_list(length=1200)
+    out["months"] = [{"month": d["_id"], "c": d.get("c", {})} for d in months_docs]
+    first = await db.metrics_daily.find_one({}, sort=[("_id", 1)])
+    out["first_day"] = first["_id"] if first else None
+    out["days_stored"] = await db.metrics_daily.count_documents({})
+
+    async def month_total(m: str):
+        doc = next((d for d in months_docs if d["_id"] == m), None)
+        total = _empty_metric_total()
+        if doc:
+            _merge_metric_doc(total, doc)
+        return total
+
+    if month and month_re.match(month):
+        out["month"] = {"month": month, **(await month_total(month))}
+        daily = await db.metrics_daily.find({"month": month}).sort("_id", 1).to_list(length=40)
+        out["daily"] = [{"day": d["_id"], "c": d.get("c", {})} for d in daily]
+        out["summary"] = out["month"]
+    elif period == "all":
+        total = _empty_metric_total()
+        for d in months_docs:
+            _merge_metric_doc(total, d)
+        out["summary"] = total
+        daily = await db.metrics_daily.find({}).sort("_id", -1).to_list(length=62)
+        out["daily"] = [{"day": d["_id"], "c": d.get("c", {})} for d in reversed(daily)]
+    else:
+        start, end = _metric_range(period if period in ("today", "7d", "30d") else "7d")
+        daily = await db.metrics_daily.find({"_id": {"$gte": start, "$lte": end}}).sort("_id", 1).to_list(length=40)
+        total = _empty_metric_total()
+        for d in daily:
+            _merge_metric_doc(total, d)
+        out["summary"] = total
+        out["daily"] = [{"day": d["_id"], "c": d.get("c", {})} for d in daily]
+        out["range"] = {"from": start, "to": end}
+    if compare and month_re.match(compare):
+        out["compare"] = {"month": compare, **(await month_total(compare))}
+    return out
+
+
+@api_router.get("/admin/metrics", dependencies=admin_only)
+async def admin_metrics(period: str = "7d", month: Optional[str] = None, compare: Optional[str] = None):
+    return await _metrics_payload(period, month, compare)
+
+
+@api_router.get("/api/admin/metrics", dependencies=admin_only)
+async def admin_metrics_api(period: str = "7d", month: Optional[str] = None, compare: Optional[str] = None):
+    return await _metrics_payload(period, month, compare)
+
+
 app.include_router(api_router)
