@@ -797,10 +797,13 @@ export default function ChatbotWidget({ isLight, cupones, products, bankCupones,
               </div>
               <p className="text-sm font-black leading-tight">{promo.title || 'Promoción con tarjeta'}</p>
               {promo.description && <p className="text-[11px] text-[#B9C4E6] leading-snug line-clamp-2">{promo.description}</p>}
-              <p className="text-[11px] font-bold text-[#B9C4E6]">
-                {promo.min_purchase ? `Compra mínima ${fmtMoney(promo.min_purchase)}` : 'Sin compra mínima'}
-                {promo.max_discount ? ` · Tope ${fmtMoney(promo.max_discount)}` : ''}
-              </p>
+              {(promo.min_purchase || promo.max_discount) && (
+                <p className="text-[11px] font-bold text-[#B9C4E6]">
+                  {promo.min_purchase ? `Compra mínima ${fmtMoney(promo.min_purchase)}` : ''}
+                  {promo.min_purchase && promo.max_discount ? ' · ' : ''}
+                  {promo.max_discount ? `Tope ${fmtMoney(promo.max_discount)}` : ''}
+                </p>
+              )}
               {promo.code && (
                 <div className="text-center font-black text-xs bg-white/10 py-1 rounded border border-white/20 font-mono">
                   CÓDIGO: <span className="text-yellow-300 tracking-wider">{maskCode(promo.code)}</span>

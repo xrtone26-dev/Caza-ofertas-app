@@ -204,12 +204,36 @@ const expiresToday = (value) => {
   return d.toDateString() === new Date().toDateString();
 };
 
+// Segundos/etiquetas: SOLO datos reales. Primero el campo del cupón; si no existe, se busca de forma segura en la
+// descripción ("Compra mínima: $1,000", "Descuento máximo: $150"). Si no hay dato válido, devuelve null (no se muestra nada).
+const TERM_NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
+const MIN_RE = new RegExp(`m[ií]nima(?:\\s+de)?[:\\s]*\\$?\\s*${TERM_NUM}`, 'i');
+const MAX_RE = new RegExp(`(?:descuento\\s+m[aá]x(?:imo|\\.)?|m[aá]ximo\\s+de\\s+descuento|tope(?:\\s+de\\s+descuento)?)(?:\\s+de)?[:\\s]*\\$?\\s*${TERM_NUM}`, 'i');
+const positiveNumber = (v) => {
+  if (v === null || v === undefined || v === '') return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const fromText = (re, text) => {
+  const m = String(text || '').match(re);
+  if (!m) return 0;
+  const n = Number(m[1].replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+export const getCouponTerms = (cupon) => {
+  const text = cleanDescription(cupon && cupon.description) || '';
+  const min = positiveNumber(cupon && cupon.min_purchase) || fromText(MIN_RE, text);
+  const max = positiveNumber(cupon && cupon.max_discount) || fromText(MAX_RE, text);
+  return { min: min || null, max: max || null };
+};
+
 export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryBadge, reaction, counts, onReact, onCopy, onShare, anchorId, isLight = true }) {
   const isBank = variant === 'bank';
-  const minPurchase = formatMoney(cupon.min_purchase);
-  const maxDiscount = formatMoney(cupon.max_discount);
-  const hasMin = Boolean(minPurchase) && Number(cupon.min_purchase) > 0;
-  const hasMax = Boolean(maxDiscount) && Number(cupon.max_discount) > 0;
+  const terms = getCouponTerms(cupon);
+  const minPurchase = formatMoney(terms.min);
+  const maxDiscount = formatMoney(terms.max);
+  const hasMin = Boolean(minPurchase);
+  const hasMax = Boolean(maxDiscount);
 
   const title = cupon.title || (isBank ? 'Promoción bancaria' : 'Cupón de descuento');
   const brandName = isBank ? bank?.name || 'Banco' : 'Mercado Libre';
@@ -303,21 +327,25 @@ export function CouponCard({ cupon, variant = 'ml', bank, gradientClass, expiryB
           >
             <span className="text-[11px] font-semibold uppercase tracking-[0.18em] opacity-90">{isBank ? 'Promoción con tarjeta' : 'Cupón de descuento'}</span>
             <span className="text-2xl sm:text-[1.75rem] font-black uppercase leading-tight tracking-tight break-words max-w-full mt-1">{brandName}</span>
-            <span className="text-xs font-bold uppercase tracking-wide mt-1.5">
-              Compra mínima {hasMin ? minPurchase : 'sin mínimo'}
-            </span>
+            {hasMin && (
+              <span className="text-xs font-bold uppercase tracking-wide mt-1.5" data-testid="coupon-min">
+                Compra mínima {minPurchase}
+              </span>
+            )}
           </div>
         </div>
 
         {/* Pie: descuento máximo + urgencia */}
         <div className="flex items-center justify-between gap-2 flex-wrap" data-testid="coupon-terms">
-          <span className={`text-xs font-semibold uppercase ${t.muted}`}>
-            Descuento máx: <b className={t.title}>{hasMax ? maxDiscount : 'sin tope'}</b>
-          </span>
+          {hasMax && (
+            <span className={`text-xs font-semibold uppercase ${t.muted}`} data-testid="coupon-max">
+              Descuento máx: <b className={t.title}>{maxDiscount}</b>
+            </span>
+          )}
           {today ? (
-            <span className={`text-xs font-black uppercase tracking-wide ${t.urgent}`} data-testid="coupon-urgency">Vence hoy</span>
+            <span className={`text-xs font-black uppercase tracking-wide ml-auto ${t.urgent}`} data-testid="coupon-urgency">Vence hoy</span>
           ) : (
-            <span data-testid="coupon-urgency">{expiryBadge}</span>
+            <span className="ml-auto" data-testid="coupon-urgency">{expiryBadge}</span>
           )}
         </div>
       </div>
@@ -443,11 +471,79 @@ export function CombineBanner({ onSeeBank, channelsHref, isLight = true }) {
 // ==========================================
 // DIÁLOGO "CÓDIGO COPIADO" + PASOS PARA USARLO
 // ==========================================
-export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fallbackLink }) {
+// Segundos de la cuenta regresiva antes de abrir la oferta/promoción (fácil de ajustar).
+export const COUPON_REDIRECT_SECONDS = 3;
+
+// Copia con respaldo (execCommand) para navegadores/WebViews que bloquean la API moderna. Devuelve true/false.
+async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* se intenta el respaldo */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return !!ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Mismo diálogo para cupones de Mercado Libre y bancarios.
+export function CouponCopyDialog({ coupon, copyStatus, onClose, fallbackLink }) {
+  const [phase, setPhase] = useState('idle'); // idle | counting | failed | blocked
+  const [left, setLeft] = useState(COUPON_REDIRECT_SECONDS);
+  const goRef = useRef(null);
   useDialogBehavior(Boolean(coupon), onClose);
+
+  useEffect(() => { setPhase('idle'); setLeft(COUPON_REDIRECT_SECONDS); }, [coupon]);
+
+  const link = coupon ? (coupon.link || fallbackLink) : '';
+  const isBank = Boolean(coupon) && coupon.type === 'bancario';
+  const dest = isBank ? 'la promoción bancaria' : 'Mercado Libre';
+
+  goRef.current = () => {
+    if (!coupon || !link) return;
+    track(isBank ? 'bank_go' : 'coupon_go', coupon.code || coupon.title);
+    const w = window.open(link, '_blank');
+    if (w) {
+      try { w.opener = null; } catch (e) { /* noop */ }
+      onClose();
+    } else {
+      setPhase('blocked'); // el navegador bloqueó la apertura automática: queda el botón "Ir ahora"
+    }
+  };
+
+  useEffect(() => {
+    if (phase !== 'counting') return undefined;
+    const id = setInterval(() => setLeft((l) => l - 1), 1000);
+    return () => clearInterval(id);
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase === 'counting' && left <= 0) goRef.current();
+  }, [phase, left]);
+
   if (!coupon) return null;
-  const link = coupon.link || fallbackLink;
-  const copied = copyStatus === 'copied';
+  const copied = copyStatus === 'copied' || phase === 'counting';
+
+  const startUse = async () => {
+    if (coupon.code) {
+      const ok = await copyTextSafe(String(coupon.code));
+      if (!ok) { setPhase('failed'); return; }
+    }
+    setLeft(COUPON_REDIRECT_SECONDS);
+    setPhase('counting');
+  };
 
   return (
     <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
@@ -455,6 +551,7 @@ export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fal
         role="dialog"
         aria-modal="true"
         aria-labelledby="copy-dialog-title"
+        data-testid="coupon-dialog"
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-md bg-[#FFEA00] text-black border-4 border-black rounded-t-3xl sm:rounded-3xl shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] p-5 sm:p-6 max-h-[92dvh] overflow-y-auto"
       >
@@ -466,7 +563,7 @@ export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fal
                   <Check className="w-6 h-6" aria-hidden="true" /> ¡Código copiado!
                 </>
               ) : (
-                'Copia tu código'
+                'Tu código del cupón'
               )
             ) : (
               'Cómo aprovechar esta promoción'
@@ -483,24 +580,17 @@ export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fal
         </div>
 
         {coupon.code && (
-          <div className="bg-white border-2 border-dashed border-black rounded-2xl p-3 mb-4 flex flex-col gap-2">
+          <div className="bg-white border-2 border-dashed border-black rounded-2xl p-3 mb-4 flex flex-col gap-1">
             <span className="text-[11px] font-black uppercase tracking-wider text-black/60">Tu código</span>
             <span className="font-mono font-black text-2xl tracking-wider text-center break-all select-all">{coupon.code}</span>
-            <button
-              type="button"
-              onClick={onRetryCopy}
-              className="min-h-[44px] px-3 rounded-xl bg-black text-white font-black text-sm flex items-center justify-center gap-1.5"
-            >
-              <Copy className="w-4 h-4" aria-hidden="true" /> {copied ? 'Copiar otra vez' : 'Copiar'}
-            </button>
           </div>
         )}
-        {coupon.code && copyStatus === 'failed' && (
-          <p className="text-sm font-bold mb-3">Tu navegador no permitió copiarlo automáticamente: mantén presionado el código para copiarlo.</p>
+        {coupon.code && phase === 'failed' && (
+          <p role="alert" className="text-sm font-bold mb-3">Tu navegador no permitió copiarlo automáticamente: mantén presionado el código para copiarlo y luego abre {dest}.</p>
         )}
 
         <ol className="space-y-2 text-sm font-bold mb-5">
-          <li className="flex gap-2"><span className="w-6 h-6 shrink-0 rounded-full bg-black text-white flex items-center justify-center text-xs">1</span>Abre la oferta en Mercado Libre con el botón de abajo.</li>
+          <li className="flex gap-2"><span className="w-6 h-6 shrink-0 rounded-full bg-black text-white flex items-center justify-center text-xs">1</span>{coupon.code ? `Toca “Copiar y usar cupón”: copiamos el código y te llevamos a ${dest}.` : `Toca “Usar promoción” y te llevamos a ${dest}.`}</li>
           {coupon.code ? (
             <li className="flex gap-2"><span className="w-6 h-6 shrink-0 rounded-full bg-black text-white flex items-center justify-center text-xs">2</span>Antes de pagar, busca “Agregar cupón” y pega el código.</li>
           ) : (
@@ -509,17 +599,41 @@ export function CouponCopyDialog({ coupon, copyStatus, onClose, onRetryCopy, fal
           <li className="flex gap-2"><span className="w-6 h-6 shrink-0 rounded-full bg-black text-white flex items-center justify-center text-xs">3</span>Revisa que el descuento aparezca en el total antes de confirmar.</li>
         </ol>
 
-        <a
-          href={link}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => { track(coupon.type === 'bancario' ? 'bank_go' : 'coupon_go', coupon.code || coupon.title); onClose(); }}
-          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 bg-[#3483fa] hover:bg-[#2968c8] text-white font-black text-base rounded-2xl border-2 border-black"
-        >
-          Ir a Mercado Libre <ExternalLink className="w-5 h-5" aria-hidden="true" />
-        </a>
+        {phase === 'counting' || phase === 'blocked' ? (
+          <div role="status" aria-live="polite" data-testid="coupon-redirect-notice" className="rounded-2xl border-2 border-black bg-white p-3 text-center">
+            <p className="text-sm font-black" data-testid="coupon-redirect-text">
+              {phase === 'blocked'
+                ? 'Tu navegador bloqueó la apertura automática. Toca “Ir ahora” para continuar.'
+                : `${coupon.code ? 'Código copiado. ' : ''}Redirigiendo a ${dest} en ${Math.max(left, 0)} segundo${left === 1 ? '' : 's'}...`}
+            </p>
+            <div className="flex gap-2 mt-3">
+              <button type="button" data-testid="coupon-go-now" onClick={() => goRef.current()} className="flex-1 min-h-[44px] rounded-xl bg-[#3483fa] hover:bg-[#2968c8] text-white font-black text-sm border-2 border-black">Ir ahora</button>
+              <button type="button" data-testid="coupon-cancel" onClick={() => setPhase('idle')} className="min-h-[44px] px-4 rounded-xl bg-white text-black font-black text-sm border-2 border-black">Cancelar</button>
+            </div>
+          </div>
+        ) : phase === 'failed' ? (
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => { track(isBank ? 'bank_go' : 'coupon_go', coupon.code || coupon.title); onClose(); }}
+            className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 bg-[#3483fa] hover:bg-[#2968c8] text-white font-black text-base rounded-2xl border-2 border-black"
+          >
+            Ir a {isBank ? 'la promoción' : 'Mercado Libre'} <ExternalLink className="w-5 h-5" aria-hidden="true" />
+          </a>
+        ) : (
+          <button
+            type="button"
+            data-testid="coupon-use-btn"
+            onClick={startUse}
+            className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 bg-[#3483fa] hover:bg-[#2968c8] text-white font-black text-base rounded-2xl border-2 border-black"
+          >
+            {coupon.code ? <Copy className="w-5 h-5" aria-hidden="true" /> : <ExternalLink className="w-5 h-5" aria-hidden="true" />}
+            {coupon.code ? 'Copiar y usar cupón' : 'Usar promoción'}
+          </button>
+        )}
         <p className="mt-3 text-xs font-semibold text-black/70 text-center">
-          La vigencia y disponibilidad dependen de Mercado Libre y pueden agotarse.
+          La vigencia y disponibilidad dependen de {isBank ? 'el banco y de Mercado Libre' : 'Mercado Libre'} y pueden agotarse.
         </p>
       </div>
     </div>

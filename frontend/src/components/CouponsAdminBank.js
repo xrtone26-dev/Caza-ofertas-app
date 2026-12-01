@@ -111,6 +111,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
     description: '',
     code: '',
     min_purchase: '',
+    max_discount: '',
     link: '',
     expires_at: getFutureDate30Hours(),
     active: true,
@@ -137,6 +138,8 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
   const handleSaveCoupon = async () => {
     try {
       const rawMin = newCoupon.min_purchase ? Number(String(newCoupon.min_purchase).replace(/\D/g, '')) : 0;
+      // Tope de descuento opcional: vacío = 0 = la tarjeta no muestra ningún tope.
+      const rawMax = newCoupon.max_discount ? Number(String(newCoupon.max_discount).replace(/\D/g, '')) : 0;
       let desc = cleanDescription(newCoupon.description);
       
       const finalExpiresAt = newCoupon.expires_at || getFutureDate30Hours();
@@ -149,6 +152,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
         bank: newCoupon.bank || '',
         expires_at: finalExpiresAt,
         min_purchase: rawMin,
+        max_discount: editingCoupon ? rawMax : (rawMax > 0 ? rawMax : undefined),
         type: 'bancario',
         id: editingCoupon ? getSafeId(editingCoupon) : 'banco_' + Date.now(),
       };
@@ -169,6 +173,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
         description: '',
         code: '',
         min_purchase: '',
+        max_discount: '',
         link: '',
         expires_at: getFutureDate30Hours(),
         active: true,
@@ -206,6 +211,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
             description: '',
             code: '',
             min_purchase: '',
+            max_discount: '',
             link: '',
             expires_at: getFutureDate30Hours(),
             active: true,
@@ -248,6 +254,7 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
                         bank: coupon.bank || readBankMarker(coupon.description) || '',
                         description: cleanDescription(coupon.description),
                         min_purchase: coupon.min_purchase ? formatCurrencyInput(String(coupon.min_purchase)) : '',
+                        max_discount: coupon.max_discount ? formatCurrencyInput(String(coupon.max_discount)) : '',
                         expires_at: coupon.expires_at || getFutureDate30Hours()
                       });
                       setShowModal(true);
@@ -292,6 +299,11 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
                     {coupon.min_purchase !== undefined && coupon.min_purchase !== null && coupon.min_purchase !== 0 && (
                       <span className="text-blue-300 flex items-center gap-1 bg-blue-950/40 px-2.5 py-1 rounded-md border border-blue-800/40">
                         <DollarSign className="w-3.5 h-3.5" /> Mín: ${Number(coupon.min_purchase).toLocaleString('en-US')}
+                      </span>
+                    )}
+                    {Number(coupon.max_discount) > 0 && (
+                      <span className="text-blue-300 flex items-center gap-1 bg-blue-950/40 px-2.5 py-1 rounded-md border border-blue-800/40">
+                        <DollarSign className="w-3.5 h-3.5" /> Tope: ${Number(coupon.max_discount).toLocaleString('en-US')}
                       </span>
                     )}
                     {coupon.expires_at && (
@@ -386,6 +398,16 @@ export default function BankCouponsAdmin({ adminHttp, getSafeId, loadPublicOffer
                   value={newCoupon.min_purchase}
                   onChange={(e) => setNewCoupon({ ...newCoupon, min_purchase: formatCurrencyInput(e.target.value) })}
                   placeholder="$1,000"
+                  className="w-full px-4 py-3 bg-neutral-950 border border-neutral-700 rounded-xl focus:outline-none focus:border-blue-400 text-white text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-neutral-300 text-xs font-bold mb-1 uppercase tracking-wider">Descuento máximo ($) — opcional</label>
+                <input
+                  type="text"
+                  value={newCoupon.max_discount || ''}
+                  onChange={(e) => setNewCoupon({ ...newCoupon, max_discount: formatCurrencyInput(e.target.value) })}
+                  placeholder="Déjalo vacío si no hay tope"
                   className="w-full px-4 py-3 bg-neutral-950 border border-neutral-700 rounded-xl focus:outline-none focus:border-blue-400 text-white text-sm"
                 />
               </div>
