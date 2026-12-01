@@ -7,6 +7,7 @@ import {
   FaCar, FaBus, FaTruck, FaMotorcycle, FaBicycle, FaPlane, FaRocket, FaShip, FaTrain, FaHelicopter, FaTractor, FaAmbulance,
 } from 'react-icons/fa';
 import { FaXTwitter } from 'react-icons/fa6';
+import { Avatar, PROGRESS_EVENT } from './UserAccount';
 import { Gamepad2, User, Trophy, Play, Pause, Sparkles, Volume2, VolumeX, RotateCcw, Clock, Lightbulb, Maximize, Minimize, Settings as SettingsIcon, Music, Zap, Award, BarChart3, Share2, Home, Calendar, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
@@ -271,7 +272,7 @@ function GameArt({ gameKey, className = '' }) {
   );
 }
 
-export default function GamesZone({ currentUser, isLight, exclusive = false }) {
+export default function GamesZone({ currentUser, isLight, exclusive = false, account = null }) {
   // Reto recibido por enlace compartido: ?reto=JUEGO&puntos=N (#/juegos). Abre ese juego directamente.
   const [challenge, setChallenge] = useState(() => {
     try {
@@ -303,7 +304,10 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   const [isEffectsMuted, setIsEffectsMuted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [vp, setVp] = useState(() => ({ w: typeof window !== 'undefined' ? window.innerWidth : 1024, h: typeof window !== 'undefined' ? window.innerHeight : 768 }));
-  const playerName = (currentUser && String(currentUser).trim()) || 'Jugador';
+  // Alias de la cuenta (si inició sesión); si no, el nombre recibido o "Jugador" (el modo invitado funciona igual).
+  const playerName = (account && account.alias) || (currentUser && String(currentUser).trim()) || 'Jugador';
+  const accountRef = useRef(account);
+  accountRef.current = account;
 
   // Detectar dispositivo móvil para ajustar controles
   useEffect(() => {
@@ -588,6 +592,36 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     setScore(val);
     if (activeGame === '2048' || activeGame === 'tetris' || activeGame === 'memory') bumpRecord(activeGame, val);
   };
+
+  // --- Cuenta: sincronización de récords/progreso (siempre gana el valor mayor; nunca se baja un récord) ---
+  const progressHandlerRef = useRef(null);
+  progressHandlerRef.current = (e) => {
+    const progress = e && e.detail && e.detail.progress;
+    if (!progress) return;
+    const replace = !!e.detail.replace;
+    const hs = progress.highScores || {};
+    if (replace) setHighScores({ ...EMPTY_SCORES, ...hs });
+    else Object.keys(EMPTY_SCORES).forEach((g) => bumpRecord(g, hs[g]));
+    const pl = progress.player || {};
+    const lvl = Number(pl.level) || 1;
+    const xp = Number(pl.xp) || 0;
+    if (replace || lvl > playerLevel || (lvl === playerLevel && xp > playerXP)) { setPlayerLevel(lvl); setPlayerXP(xp); }
+    setPlayerCoins((c) => (replace ? (Number(pl.coins) || 0) : Math.max(c, Number(pl.coins) || 0)));
+  };
+  useEffect(() => {
+    const h = (e) => { if (progressHandlerRef.current) progressHandlerRef.current(e); };
+    window.addEventListener(PROGRESS_EVENT, h);
+    return () => window.removeEventListener(PROGRESS_EVENT, h);
+  }, []);
+  // Mejor nivel alcanzado (Memorama / Tetris) y envío (con espera) de los cambios a la cuenta.
+  useEffect(() => {
+    try {
+      if (memLevel > (Number(localStorage.getItem('caza_mem_best_level')) || 0) && memLevel > 1) localStorage.setItem('caza_mem_best_level', String(memLevel));
+      if (tetrisLevel > (Number(localStorage.getItem('caza_tetris_best_level')) || 0) && tetrisLevel > 1) localStorage.setItem('caza_tetris_best_level', String(tetrisLevel));
+    } catch (e) { /* sin almacenamiento */ }
+    const acc = accountRef.current;
+    if (acc && acc.scheduleSync) acc.scheduleSync();
+  }, [highScores, playerLevel, playerXP, playerCoins, memLevel, tetrisLevel]);
 
   const toggleFullscreen = () => {
     if (pseudoFull) { autoFullRef.current = false; dismissedRef.current = true; setPseudoFull(false); return; }
@@ -886,7 +920,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     setShareData({
       type: 'game',
       item: {},
-      extra: { id: activeGame, score: finalScore, gameTitle, detail: detailText },
+      extra: { id: activeGame, score: finalScore, gameTitle, detail: detailText, alias: accountRef.current && accountRef.current.alias ? accountRef.current.alias : '' },
       heading: 'Compartir mi puntaje',
     });
   };
@@ -2488,6 +2522,12 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
           <h2 className={`text-base sm:text-xl font-black leading-tight truncate ${isLight ? 'text-gray-900' : 'text-neutral-100'}`}>Zona de juegos CapiBaraML</h2>
           <p className={`text-[11px] sm:text-xs truncate ${isLight ? 'text-gray-600' : 'text-neutral-400'}`}>@{playerName} · Nv {playerLevel} · 💰 {playerCoins} · XP {playerXP}/{nextXpTarget}</p>
         </div>
+        {account && (
+          <button type="button" data-testid="games-account" onClick={() => account.open()} aria-label={account.user ? `Mi cuenta: ${account.user.alias}` : 'Iniciar sesión para guardar mis récords'} className={`min-h-[44px] min-w-[44px] px-2 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-black ${isLight ? 'bg-white border-gray-300 text-[#2968C8]' : 'bg-neutral-800 border-neutral-600 text-yellow-300'}`}>
+            {account.user ? <Avatar avatar={account.user.avatar} size={28} ring={false} /> : <span aria-hidden="true">👤</span>}
+            <span className="hidden sm:inline">{account.user ? account.user.alias : 'Guardar récords'}</span>
+          </button>
+        )}
         <button type="button" onClick={() => setShowRank(true)} aria-label="Ver ranking y récords" className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5">
           <Trophy className="w-4 h-4 text-yellow-300" /> <span className="hidden sm:inline">Ranking</span>
         </button>
