@@ -4272,7 +4272,6 @@ function App() {
         coupon={copyDialogCoupon}
         copyStatus={copyStatus}
         onClose={() => setCopyDialogCoupon(null)}
-        onRetryCopy={() => copyCouponCode(copyDialogCoupon?.code)}
         fallbackLink="https://www.mercadolibre.com.mx"
       />
 

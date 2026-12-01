@@ -127,6 +127,7 @@ export default function AdminDashboard({
     description: '',
     code: '',
     min_purchase: '',
+    max_discount: '',
     link: '',
     expires_at: '',
     giro: '',
@@ -321,6 +322,8 @@ export default function AdminDashboard({
   const handleCreateOffer = async () => {
     try {
       const rawMin = newOffer.min_purchase ? Number(String(newOffer.min_purchase).replace(/\D/g, '')) : 0;
+      // Tope de descuento: solo se guarda si el admin lo escribió (vacío = no se muestra nada en la tarjeta).
+      const rawMax = newOffer.max_discount ? Number(String(newOffer.max_discount).replace(/\D/g, '')) : 0;
       
       let desc = (newOffer.description || '').replace(/\s*\|\|exp:.*?\|\|/g, '');
       if (newOffer.expires_at) desc += ` ||exp:${newOffer.expires_at}||`;
@@ -329,6 +332,7 @@ export default function AdminDashboard({
         ...newOffer,
         description: desc,
         min_purchase: rawMin,
+        max_discount: rawMax > 0 ? rawMax : undefined,
         type: 'cupon',
         id: 'offer_' + Date.now(),
       };
@@ -337,7 +341,7 @@ export default function AdminDashboard({
       );
       setShowAddOfferModal(false);
       setNewOffer({
-        type: 'cupon', title: '', description: '', code: '', min_purchase: '', link: '', expires_at: '', giro: '', active: true,
+        type: 'cupon', title: '', description: '', code: '', min_purchase: '', max_discount: '', link: '', expires_at: '', giro: '', active: true,
       });
       loadAllOffers();
       if (loadPublicOffers) loadPublicOffers();
@@ -359,7 +363,8 @@ export default function AdminDashboard({
       let desc = (updates.description || '').replace(/\s*\|\|exp:.*?\|\|/g, '');
       if (updates.expires_at) desc += ` ||exp:${updates.expires_at}||`;
 
-      const updateData = { ...updates, min_purchase: rawMin, type: 'cupon', description: desc };
+      const rawMaxUpd = updates.max_discount ? Number(String(updates.max_discount).replace(/\D/g, '')) : 0;
+      const updateData = { ...updates, min_purchase: rawMin, max_discount: rawMaxUpd, type: 'cupon', description: desc };
       await adminHttp.patch(`/admin/offers/${offerId}`,
         updateData
       );
@@ -779,7 +784,8 @@ export default function AdminDashboard({
                             onClick={() => {
                               setEditingOffer({
                                 ...offer,
-                                min_purchase: offer.min_purchase ? formatCurrencyInput(String(offer.min_purchase)) : ''
+                                min_purchase: offer.min_purchase ? formatCurrencyInput(String(offer.min_purchase)) : '',
+                                max_discount: offer.max_discount ? formatCurrencyInput(String(offer.max_discount)) : ''
                               });
                               setShowAddOfferModal(true);
                             }}
@@ -808,9 +814,14 @@ export default function AdminDashboard({
                           <span className="font-bold text-black">{offer.code}</span>
                         </p>
                       )}
-                      {offer.min_purchase !== undefined && offer.min_purchase !== null && (
+                      {Number(offer.min_purchase) > 0 && (
                         <p className="text-sm text-purple-700 font-bold mt-1">
                           Mínimo de compra: ${Number(offer.min_purchase).toLocaleString('en-US')}
+                        </p>
+                      )}
+                      {Number(offer.max_discount) > 0 && (
+                        <p className="text-sm text-purple-700 font-bold mt-1">
+                          Descuento máximo: ${Number(offer.max_discount).toLocaleString('en-US')}
                         </p>
                       )}
                       {offer.expires_at && (
@@ -1270,6 +1281,24 @@ export default function AdminDashboard({
                     }
                   }}
                   placeholder="$10,000"
+                  className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block text-gray-700 font-bold mb-2">Descuento máximo ($) — opcional</label>
+                <input
+                  type="text"
+                  value={editingOffer ? editingOffer.max_discount || '' : newOffer.max_discount || ''}
+                  onChange={(e) => {
+                    const rawDigits = e.target.value.replace(/\D/g, '');
+                    const formatted = rawDigits ? '$' + Number(rawDigits).toLocaleString('en-US') : '';
+                    if (editingOffer) {
+                      setEditingOffer({ ...editingOffer, max_discount: formatted });
+                    } else {
+                      setNewOffer({ ...newOffer, max_discount: formatted });
+                    }
+                  }}
+                  placeholder="Déjalo vacío si no hay tope"
                   className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-purple-500"
                 />
               </div>
