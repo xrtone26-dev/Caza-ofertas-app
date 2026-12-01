@@ -345,19 +345,19 @@ export function AccountChip({ account, isLight = true, compact = false, classNam
       type="button"
       data-testid="account-open"
       onClick={() => account.open()}
-      className={`${base} ${u ? 'pl-1 pr-3' : 'px-3'}`}
+      className={`${base} ${u ? 'pl-1 pr-1 xl:pr-3' : 'w-10 xl:w-auto xl:px-3'}`}
       aria-label={u ? `Mi cuenta: ${u.alias}` : 'Iniciar sesión o crear cuenta'}
       title={u ? 'Mi cuenta' : 'Iniciar sesión'}
     >
       {u ? (
         <>
           <Avatar avatar={u.avatar} size={30} ring={false} />
-          {!compact && <span data-testid="account-chip-alias" className="max-w-[90px] truncate">{u.alias}</span>}
+          {!compact && <span data-testid="account-chip-alias" className="hidden xl:inline max-w-[90px] truncate">{u.alias}</span>}
         </>
       ) : (
         <>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></svg>
-          {!compact && <span className="hidden sm:inline">Entrar</span>}
+          {!compact && <span className="hidden xl:inline">Entrar</span>}
         </>
       )}
     </button>
