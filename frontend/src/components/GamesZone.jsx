@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ShareMenu, parseShareParams, clearShareParams } from './shareKit';
 import { track, setPlayingGame } from '../metrics';
+import {
+  FaCat, FaDog, FaHorse, FaFrog, FaFish, FaDove, FaDragon, FaHippo, FaKiwiBird, FaCrow, FaOtter, FaSpider,
+  FaWhatsapp, FaTelegramPlane, FaFacebookMessenger, FaFacebookF, FaInstagram, FaTiktok, FaYoutube, FaSpotify, FaDiscord, FaPinterestP, FaLinkedinIn, FaReddit,
+  FaCar, FaBus, FaTruck, FaMotorcycle, FaBicycle, FaPlane, FaRocket, FaShip, FaTrain, FaHelicopter, FaTractor, FaAmbulance,
+} from 'react-icons/fa';
+import { FaXTwitter } from 'react-icons/fa6';
 import { Gamepad2, User, Trophy, Play, Pause, Sparkles, Volume2, VolumeX, RotateCcw, Clock, Lightbulb, Maximize, Minimize, Settings as SettingsIcon, Music, Zap, Award, BarChart3, Share2, Home, Calendar, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
@@ -27,18 +33,41 @@ const EMPTY_SCORES = { '2048': 0, tetris: 0, memory: 0, ninja: 0, clicker: 0 };
 // ---------------------------------------------------------------------------
 // CONFIGURACIÓN DEL MEMORAMA
 // ---------------------------------------------------------------------------
-const MEMORY_DIFFICULTIES = {
-  'Fácil': { id: 'easy', rows: 4, cols: 4, pairs: 8 },
-  'Normal': { id: 'normal', rows: 6, cols: 6, pairs: 18 },
-  'Difícil': { id: 'hard', rows: 8, cols: 8, pairs: 32 },
-  'Experto': { id: 'expert', rows: 10, cols: 10, pairs: 50 }
-};
-
+// Memorama por niveles: cada nivel suma pares y cambia de temática. Los gráficos son íconos vectoriales (SVG): se ven nítidos en cualquier pantalla.
 const MEMORY_THEMES = {
-  'Animales': ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🐦','🐤','🦆','🦅','🦉','🦇','🐺','🐗','🐴','🦄','🐝','🐛','🦋','🐌','🐞','🐜','🦟','🦗','🕷','🦂','🐢','🐍','🦎','🦖','🦕','🐙','🦑','🦐','🦞','🦀','🐡','🐠','🐟'],
-  'Frutas': ['🍏','🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🍆','🥑','🥦','🥬','🥒','🌶','🌽','🥕','🧄','🧅','🥔','🍠','🥐','🥯','🍞','🥖','🥨','🧀','🥚','🍳','🧈','🥞','🧇','🥓','🥩','🍗','🍖','🌭','🍔','🍟','🍕','🥪','🥙'],
-  'Espacio': ['🌍','🌎','🌏','🪐','☀️','🌙','🌜','🌛','🌟','🌠','🌌','☁️','⛅','⛈️','🌤️','🌥️','🌦️','🌧️','🌨️','🌩️','🌪️','🌫️','🌬️','🌀','🌈','🌂','☂️','☔','⛱️','⚡','❄️','☃️','⛄','☄️','🔥','💧','🌊','🚀','🛸','🛰️','👨‍🚀','👩‍🚀','👽','👾','🤖','🌌','🔭','📡','🔋','🔮'],
-  'Tecnología': ['⌚','📱','📲','💻','⌨️','🖥️','🖨️','🖱️','🗜️','💽','💾','💿','📀','📼','📷','📸','📹','🎥','📽️','🎞️','📞','☎️','📟','📠','📺','📻','🎙️','🎚️','🎛️','🧭','⏱️','⏲️','⏰','🕰️','⌛','⏳','📡','🔋','🔌','💡','🔦','🕯️','🧯','🗑️','🛢️','💸','💵','💴']
+  'Animales': [
+    { id: 'an-cat', Icon: FaCat, color: '#f59e0b' }, { id: 'an-dog', Icon: FaDog, color: '#92400e' }, { id: 'an-horse', Icon: FaHorse, color: '#7c4a21' },
+    { id: 'an-frog', Icon: FaFrog, color: '#16a34a' }, { id: 'an-fish', Icon: FaFish, color: '#0ea5e9' }, { id: 'an-dove', Icon: FaDove, color: '#64748b' },
+    { id: 'an-dragon', Icon: FaDragon, color: '#dc2626' }, { id: 'an-hippo', Icon: FaHippo, color: '#7c3aed' }, { id: 'an-kiwi', Icon: FaKiwiBird, color: '#65a30d' },
+    { id: 'an-crow', Icon: FaCrow, color: '#1f2937' }, { id: 'an-otter', Icon: FaOtter, color: '#a16207' }, { id: 'an-spider', Icon: FaSpider, color: '#be123c' },
+  ],
+  'Logos': [
+    { id: 'lg-wa', Icon: FaWhatsapp, color: '#25D366' }, { id: 'lg-tg', Icon: FaTelegramPlane, color: '#26A5E4' }, { id: 'lg-ms', Icon: FaFacebookMessenger, color: '#0084FF' },
+    { id: 'lg-fb', Icon: FaFacebookF, color: '#1877F2' }, { id: 'lg-x', Icon: FaXTwitter, color: '#000000' }, { id: 'lg-ig', Icon: FaInstagram, color: '#E4405F' },
+    { id: 'lg-tt', Icon: FaTiktok, color: '#010101' }, { id: 'lg-yt', Icon: FaYoutube, color: '#FF0000' }, { id: 'lg-sp', Icon: FaSpotify, color: '#1DB954' },
+    { id: 'lg-dc', Icon: FaDiscord, color: '#5865F2' }, { id: 'lg-pi', Icon: FaPinterestP, color: '#E60023' }, { id: 'lg-in', Icon: FaLinkedinIn, color: '#0A66C2' },
+    { id: 'lg-rd', Icon: FaReddit, color: '#FF4500' },
+  ],
+  'Vehículos': [
+    { id: 've-car', Icon: FaCar, color: '#dc2626' }, { id: 've-bus', Icon: FaBus, color: '#f59e0b' }, { id: 've-truck', Icon: FaTruck, color: '#2563eb' },
+    { id: 've-moto', Icon: FaMotorcycle, color: '#111827' }, { id: 've-bike', Icon: FaBicycle, color: '#16a34a' }, { id: 've-plane', Icon: FaPlane, color: '#0284c7' },
+    { id: 've-rocket', Icon: FaRocket, color: '#7c3aed' }, { id: 've-ship', Icon: FaShip, color: '#0f766e' }, { id: 've-train', Icon: FaTrain, color: '#be123c' },
+    { id: 've-heli', Icon: FaHelicopter, color: '#475569' }, { id: 've-tractor', Icon: FaTractor, color: '#15803d' }, { id: 've-amb', Icon: FaAmbulance, color: '#e11d48' },
+  ],
+};
+const MEMORY_THEME_ORDER = ['Animales', 'Logos', 'Vehículos'];
+const MEMORY_ICON_BY_ID = Object.values(MEMORY_THEMES).flat().reduce((acc, it) => { acc[it.id] = it; return acc; }, {});
+// Pares por nivel: 4, 6, 8, 10, 12, 16, 18 y 20 cartas (del nivel 8 en adelante se queda en 20 y solo sube la velocidad del reloj).
+const MEMORY_LEVEL_PAIRS = [2, 3, 4, 5, 6, 8, 9, 10];
+const MEMORY_GRID = { 4: [2, 2], 6: [3, 2], 8: [4, 2], 10: [5, 2], 12: [4, 3], 16: [4, 4], 18: [6, 3], 20: [5, 4] }; // [columnas, filas]
+// Reloj holgado: 15 s base + 12 s por pareja (nivel 1 = 39 s, nivel 6 = 111 s); desde el nivel 9 se recorta un poco por nivel (mínimo 90 %).
+const getMemoryLevelConfig = (level) => {
+  const lv = Math.max(1, level | 0);
+  const pairs = MEMORY_LEVEL_PAIRS[Math.min(lv, MEMORY_LEVEL_PAIRS.length) - 1];
+  const [cols, rows] = MEMORY_GRID[pairs * 2];
+  const theme = MEMORY_THEME_ORDER[Math.floor((lv - 1) / 2) % MEMORY_THEME_ORDER.length];
+  const squeeze = lv > MEMORY_LEVEL_PAIRS.length ? Math.max(0.9, 1 - (lv - MEMORY_LEVEL_PAIRS.length) * 0.02) : 1;
+  return { level: lv, pairs, cards: pairs * 2, cols, rows, theme, seconds: Math.round((15 + pairs * 12) * squeeze) };
 };
 
 const FRUIT_TYPES = [
@@ -151,6 +180,11 @@ const GAMES_CSS = `
 .gz-rowflash{position:absolute;left:0;right:0;pointer-events:none;background:linear-gradient(90deg,rgba(255,255,255,0),#fff 20%,#fff 80%,rgba(255,255,255,0));box-shadow:0 0 18px 4px rgba(255,255,255,.85);animation:gz-rowflash .55s ease-out forwards;z-index:5}
 .gz-spark{position:absolute;pointer-events:none;border-radius:2px;animation:gz-spark .6s ease-out forwards;z-index:6}
 .gz-banner{position:absolute;left:50%;z-index:8;pointer-events:none;white-space:nowrap;font-weight:900;letter-spacing:.08em;color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.6),0 0 14px rgba(250,204,21,.9);animation:gz-banner 1s ease-out forwards}
+@keyframes gz-levelup{0%{opacity:0;transform:translate(-50%,-20%) scale(.4)}14%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}26%{transform:translate(-50%,-50%) scale(1)}78%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-90%) scale(.96)}}
+.gz-levelup{position:absolute;left:50%;z-index:9;pointer-events:none;white-space:nowrap;animation:gz-levelup 1.6s ease-out forwards}
+.gz-levelup-badge{display:inline-block;padding:.28em .8em;border-radius:999px;font-weight:900;letter-spacing:.06em;color:#1f1300;background:linear-gradient(90deg,#fde047,#fb923c);box-shadow:0 0 22px rgba(251,146,60,.85),0 3px 0 rgba(0,0,0,.45)}
+.gz-levelup-num{margin-top:.25em;font-weight:900;font-size:1.5em;letter-spacing:.12em;color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.65),0 0 16px rgba(250,204,21,.95)}
+@media (prefers-reduced-motion:reduce){.gz-levelup{animation:none;opacity:1;transform:translate(-50%,-50%)}}
 @media (prefers-reduced-motion:reduce){.gz-lock,.gz-rot-a,.gz-rot-b,.gz-rowflash,.gz-spark{animation:none}.gz-banner{animation:none;opacity:1;transform:translate(-50%,-50%)}}
 .gz-pad{transition:transform .08s ease,background-color .15s ease;-webkit-tap-highlight-color:transparent}
 .gz-pad:active{transform:scale(.93)}
@@ -388,6 +422,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   const [tetrisCurrent, setTetrisCurrent] = useState(null);
   const [tetrisQueue, setTetrisQueue] = useState([]);
   const [tetrisLevel, setTetrisLevel] = useState(1);
+  const [tetrisLevelUp, setTetrisLevelUp] = useState(null); // { id, level } aviso visual al subir de nivel
   const [tetrisLines, setTetrisLines] = useState(0);
   const [tetrisCombo, setTetrisCombo] = useState(0);
   const [isTetrisPaused, setIsTetrisPaused] = useState(false);
@@ -411,7 +446,19 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   const tetrisBagRef = useRef([]);
 
   // Estados Memoria
-  const [memSettings, setMemSettings] = useState({ diff: 'Fácil', theme: 'Animales' });
+  const [memLevel, setMemLevel] = useState(1);
+  const [memTimeLeft, setMemTimeLeft] = useState(0);
+  const [memStreak, setMemStreak] = useState(0);
+  const [memLevelDone, setMemLevelDone] = useState(null); // { level, stars, bonus, timeBonus } mientras se muestra el cambio de nivel
+  const memLevelDoneRef = useRef(null);
+  const finishGameRef = useRef(() => {});
+  const advanceMemoryRef = useRef(() => {});
+  const memTimeLeftRef = useRef(0);
+  const memStreakRef = useRef(0);
+  const memLevelRef = useRef(1);
+  memTimeLeftRef.current = memTimeLeft;
+  memLevelDoneRef.current = memLevelDone;
+  memLevelRef.current = memLevel;
   const [memoryCards, setMemoryCards] = useState([]);
   const [memoryFlipped, setMemoryFlipped] = useState([]);
   const [memoryMatched, setMemoryMatched] = useState([]);
@@ -521,9 +568,25 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     isNinjaPausedRef.current = paused;
   };
 
+  // Récord personal: solo sube. Se guarda al instante en localStorage (no depende de que la partida termine bien)
+  // y nunca se borra al perder, quedarse sin tiempo, cancelar el futuro video o reiniciar desde el principio.
+  const bumpRecord = (game, value) => {
+    const v = Math.floor(Number(value) || 0);
+    if (v <= 0) return;
+    try {
+      const cur = JSON.parse(localStorage.getItem('caza_arcade_highscores') || '{}') || {};
+      if (v > (Number(cur[game]) || 0)) {
+        cur[game] = v;
+        localStorage.setItem('caza_arcade_highscores', JSON.stringify(cur));
+      }
+    } catch (e) { /* sin almacenamiento */ }
+    setHighScores((prev) => (v > (Number(prev[game]) || 0) ? { ...prev, [game]: v } : prev));
+  };
+
   const updateScore = (val) => {
     scoreRef.current = val;
     setScore(val);
+    if (activeGame === '2048' || activeGame === 'tetris' || activeGame === 'memory') bumpRecord(activeGame, val);
   };
 
   const toggleFullscreen = () => {
@@ -613,10 +676,32 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     if (activeGame === 'memory' && gamePhase === 'playing' && !isMemoryPaused) {
       timer = setInterval(() => {
         setMemStats(prev => ({ ...prev, time: prev.time + 1 }));
+        setMemTimeLeft(t => Math.max(0, t - 1));
       }, 1000);
     }
     return () => clearInterval(timer);
   }, [activeGame, gamePhase, isMemoryPaused]);
+
+  // Memorama: se acabó el tiempo del nivel -> fin de la partida (ver restartFromBeginning).
+  useEffect(() => {
+    if (activeGame === 'memory' && gamePhase === 'playing' && !isMemoryPaused && !memLevelDone && memTimeLeft <= 0 && memoryCards.length > 0) {
+      finishGameRef.current(scoreRef.current, false);
+    }
+  }, [memTimeLeft, activeGame, gamePhase, isMemoryPaused, memLevelDone, memoryCards.length]);
+
+  // Memorama: tras completar un nivel, pasa solo al siguiente (o con el botón).
+  useEffect(() => {
+    if (!memLevelDone) return undefined;
+    const t = setTimeout(() => advanceMemoryRef.current(), 3200);
+    return () => clearTimeout(t);
+  }, [memLevelDone]);
+
+  // Tetris: el aviso de "subiste de nivel" se quita solo.
+  useEffect(() => {
+    if (!tetrisLevelUp) return undefined;
+    const t = setTimeout(() => setTetrisLevelUp(null), 1700);
+    return () => clearTimeout(t);
+  }, [tetrisLevelUp]);
 
   const audioCtxRef = useRef(null);
   const getAudioContext = () => {
@@ -820,6 +905,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     if (validScore > currentHighScore) {
       setHighScores(prev => ({ ...prev, [activeGame]: validScore }));
     }
+    bumpRecord(activeGame, validScore);
 
     const earnedXp = Math.floor(validScore / 3); 
     let newXp = playerXP + earnedXp;
@@ -888,7 +974,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     
     if (activeGame === '2048') init2048();
     if (activeGame === 'tetris') initTetris();
-    if (activeGame === 'memory') initMemory();
+    if (activeGame === 'memory') initMemory(1);
     if (activeGame === 'ninja') initNinja();
     if (activeGame === 'clicker') startClickerCountdown();
   };
@@ -1028,6 +1114,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     setTetrisQueue(queue);
     setTetrisCurrent(placedCurrent);
     setTetrisLevel(1);
+    setTetrisLevelUp(null);
     setTetrisLines(0);
     setTetrisCombo(0);
     updateScore(0);
@@ -1130,7 +1217,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     }
     const newLines = tetrisLines + linesCleared;
     const newLevel = Math.floor(newLines / 10) + 1;
-    if (newLevel > tetrisLevel) playSoundEffect('win');
+    if (newLevel > tetrisLevel) { playSoundEffect('win'); setTetrisLevelUp({ id: Date.now(), level: newLevel }); }
 
     const nextQueue = [...tetrisQueue];
     const nextPiece = nextQueue.shift();
@@ -1208,38 +1295,56 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     return () => clearInterval(interval);
   }, [activeGame, gamePhase, tetrisCurrent, tetrisGrid, tetrisLevel, isTetrisPaused, isFastDropping]);
 
-  const initMemory = () => {
-    const config = MEMORY_DIFFICULTIES[memSettings.diff];
-    const themeAssets = MEMORY_THEMES[memSettings.theme];
-    const shuffledAssets = [...themeAssets].sort(() => Math.random() - 0.5);
-    const selected = shuffledAssets.slice(0, config.pairs);
+  const initMemory = (level = 1, keepScore = false) => {
+    const config = getMemoryLevelConfig(level);
+    const shuffledAssets = [...MEMORY_THEMES[config.theme]].sort(() => Math.random() - 0.5);
+    const selected = shuffledAssets.slice(0, config.pairs).map((it) => it.id);
     const deck = [...selected, ...selected]
       .sort(() => Math.random() - 0.5)
-      .map((item, i) => ({ 
+      .map((item, i) => ({
         id: i, content: item, flipped: false, matched: false, errorAnim: false, isHint: false
       }));
+    setMemLevel(config.level);
+    memLevelRef.current = config.level;
+    setMemTimeLeft(config.seconds);
+    memTimeLeftRef.current = config.seconds;
+    memStreakRef.current = 0;
+    setMemStreak(0);
+    setMemLevelDone(null);
     setMemoryCards(deck);
     setMemoryFlipped([]);
     setMemoryMatched([]);
     setMemStats({ moves: 0, errors: 0, hints: 3, time: 0 });
-    updateScore(0);
+    if (!keepScore) updateScore(0);
     setIsMemoryPaused(false);
     setIsWon(false);
     setGamePhase('playing');
   };
 
+  // Pasa al siguiente nivel conservando los puntos acumulados.
+  const advanceMemory = () => {
+    const done = memLevelDoneRef.current;
+    if (!done) return;
+    memLevelDoneRef.current = null;
+    initMemory(done.level + 1, true);
+  };
+
   const checkWinCondition = (matchedCount, totalCards, currentScore) => {
     if (matchedCount === totalCards) {
+      // Nivel completado: pausa el reloj, calcula estrellas y bonos, y muestra el cambio de nivel.
       setIsMemoryPaused(true);
+      const config = getMemoryLevelConfig(memLevelRef.current);
       let stars = 1;
-      const config = MEMORY_DIFFICULTIES[memSettings.diff];
       const maxMoves = config.pairs * 2.5;
       if (memStats.errors <= 2 && memStats.moves <= maxMoves) stars = 3;
       else if (memStats.errors <= 6) stars = 2;
       setMemoryStars(stars);
-      const finalScore = currentScore + (stars * 500);
+      const timeBonus = Math.max(0, memTimeLeftRef.current) * 5;
+      const bonus = stars * 100 + timeBonus;
+      const finalScore = currentScore + bonus;
       updateScore(finalScore);
-      handleFinishGame(finalScore, true); 
+      playSoundEffect('win');
+      setMemLevelDone({ level: config.level, stars, bonus, timeBonus });
     }
   };
 
@@ -1256,7 +1361,11 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
       setMemStats(s => ({ ...s, moves: s.moves + 1 }));
       const [idx1, idx2] = newFlipped;
       if (newCards[idx1].content === newCards[idx2].content) {
-        const nextScore = scoreRef.current + 50 + Math.max(0, 100 - memStats.time);
+        const streak = memStreakRef.current + 1;
+        memStreakRef.current = streak;
+        setMemStreak(streak);
+        const streakBonus = Math.min(streak - 1, 5) * 25; // racha: +25 por acierto seguido (máx. +125)
+        const nextScore = scoreRef.current + 50 + Math.max(0, 100 - memStats.time) + streakBonus;
         updateScore(nextScore);
         setTimeout(() => {
           playSoundEffect('match');
@@ -1269,6 +1378,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
         }, 400);
       } else {
         updateScore(Math.max(0, scoreRef.current - 10));
+        memStreakRef.current = 0;
+        setMemStreak(0);
         setTimeout(() => {
             const errorCards = [...memoryCards];
             errorCards[idx1].errorAnim = true;
@@ -2140,7 +2251,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
   );
 
   // Memorama: cuadrado que cabe bajo la barra de estado.
-  const memorySize = clampN(Math.floor(Math.min(bw - 24, bh - 56 - 52 - 24)), 150, 560);
+  const memorySize = clampN(Math.floor(Math.min(bw - 24, bh - 56 - 52 - 24 - 40)), 150, 560);
 
   // Click Challenge: botón proporcional al espacio disponible.
   const clickerSize = clampN(Math.floor(Math.min(bw * 0.62, bh - 56 - 80 - 40 - 50)), 104, 260);
@@ -2267,7 +2378,7 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     const best = highScores[activeGame] || 0;
     if (activeGame === '2048') return [['Puntos', score], ['Récord', best]];
     if (activeGame === 'tetris') return [['Puntos', score], ['Nivel', tetrisLevel], ['Líneas', tetrisLines], ...(tetrisCombo > 1 ? [['Combo', `x${tetrisCombo}`]] : [])];
-    if (activeGame === 'memory') return [['Puntos', score], ['Tiempo', formatTime(memStats.time)], ['Movs', memStats.moves]];
+    if (activeGame === 'memory') return [['Puntos', score], ['Nivel', memLevel], ['Tiempo', formatTime(memTimeLeft)]];
     if (activeGame === 'ninja') return [['Puntos', score], ['Vidas', '❤️'.repeat(Math.max(0, ninjaLives)) || '💀'], ...(ninjaMode === 'arcade' ? [['Tiempo', `${ninjaTimeLeft}s`]] : [])];
     return [['Récord', best]];
   };
@@ -2419,6 +2530,27 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
     </div>
   );
 
+  finishGameRef.current = handleFinishGame;
+  advanceMemoryRef.current = advanceMemory;
+
+  // ---------------------------------------------------------------------------
+  // ANUNCIO / VIDEO PROMOCIONAL DE CAPIBARAML (FUTURO) — Memorama, Tetris y 2048
+  // Hoy NO existe el video: al perder / quedarse sin tiempo, "Jugar de nuevo" reinicia el juego COMPLETO desde el principio
+  // (Memorama: Nivel 1 con 0 puntos; Tetris y 2048: partida nueva) y registra 'game_restart' en las métricas.
+  // El récord personal (caza_arcade_highscores) NO se toca nunca: solo sube.
+  //
+  // Cuando el video exista, este es el único punto a cambiar (en el bloque "FUTURO" del overlay de fin de partida):
+  //   <PromoVideoGate
+  //     onCompleted={continueCurrent}       // video visto completo -> continuar / reintentar el nivel o punto actual conservando progreso
+  //     onDismissed={restartFromBeginning}  // video quitado, cerrado o cancelado sin completarse -> reinicio total desde el principio
+  //   />
+  // Mientras tanto, el flujo activo es restartFromBeginning (equivale a "se canceló el video").
+  // ---------------------------------------------------------------------------
+  const restartFromBeginning = () => {
+    if (activeGame === 'memory' || activeGame === 'tetris' || activeGame === '2048') track('game_restart', activeGame);
+    startPlaying();
+  };
+
   // Métricas: inicio/fin de cada partida y tiempo de juego real (sin contar pausas ni pestaña oculta; el latido lo hace metrics.js).
   const metricPlaying = view === 'game' && gamePhase === 'playing' && Boolean(activeGame);
   useEffect(() => {
@@ -2564,34 +2696,17 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                       {activeGame === 'ninja' && 'Corta la mayor cantidad de frutas posibles. Desliza el dedo o el mouse, ¡Cuidado con las bombas (restan 1 vida)!'}
                     </p>
 
-                    {/* Selectores desplegables limpios para Memoria Pro */}
+                    {/* Memoria Pro por niveles: empieza fácil (4 cartas) y sube de a poco, con temática nueva cada 2 niveles */}
                     {activeGame === 'memory' && (
-                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-md mb-6 text-left">
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-bold text-neutral-400 uppercase tracking-wider">Dificultad</label>
-                            <select 
-                              value={memSettings.diff} 
-                              onChange={(e) => setMemSettings(s => ({...s, diff: e.target.value}))} 
-                              className="bg-neutral-900 text-white font-bold text-sm p-3 rounded-xl border border-neutral-700 outline-none focus:border-yellow-400 transition-colors shadow-inner cursor-pointer"
-                            >
-                              {Object.keys(MEMORY_DIFFICULTIES).map(d => (
-                                <option key={d} value={d} className="bg-neutral-900 text-white py-2">{d}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-bold text-neutral-400 uppercase tracking-wider">Temática</label>
-                            <select 
-                              value={memSettings.theme} 
-                              onChange={(e) => setMemSettings(s => ({...s, theme: e.target.value}))} 
-                              className="bg-neutral-900 text-white font-bold text-sm p-3 rounded-xl border border-neutral-700 outline-none focus:border-yellow-400 transition-colors shadow-inner cursor-pointer"
-                            >
-                              {Object.keys(MEMORY_THEMES).map(t => (
-                                <option key={t} value={t} className="bg-neutral-900 text-white py-2">{t}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
+                      <div data-testid="memory-levels-info" className="w-full max-w-md mb-6 text-left bg-neutral-900/80 border border-neutral-700 rounded-xl p-3 text-xs text-neutral-300">
+                        <p className="font-black text-yellow-400 uppercase tracking-wider mb-1.5">Niveles progresivos</p>
+                        <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+                          {[1, 2, 3, 4, 5, 6].map((lv) => { const c = getMemoryLevelConfig(lv); return (
+                            <li key={lv}>Nivel {lv}: <b className="text-white">{c.cards} cartas</b> · {c.theme}</li>
+                          ); })}
+                        </ul>
+                        <p className="mt-1.5 text-neutral-400">Cada nivel tiene su reloj (con margen de sobra). Encadena aciertos para ganar racha y bonos.</p>
+                      </div>
                     )}
 
                     {activeGame === 'ninja' && (
@@ -3019,6 +3134,12 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                               )}
                             </>
                           )}
+                          {tetrisLevelUp && (
+                            <div key={tetrisLevelUp.id} data-testid="tetris-levelup" role="status" aria-live="polite" className="gz-levelup text-center" style={{ top: '30%', fontSize: Math.max(14, tetrisCell * 0.78) }}>
+                              <div className="gz-levelup-badge">¡SUBISTE DE NIVEL!</div>
+                              <div className="gz-levelup-num">NIVEL {tetrisLevelUp.level}</div>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -3096,17 +3217,24 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
               )}
 
               {/* JUGANDO MEMORY */}
-              {activeGame === 'memory' && gamePhase === 'playing' && (
+              {activeGame === 'memory' && gamePhase === 'playing' && (() => {
+                const mcfg = getMemoryLevelConfig(memLevel);
+                const lowTime = memTimeLeft <= Math.max(8, Math.round(mcfg.seconds * 0.2));
+                const pct = Math.max(0, Math.min(100, (memTimeLeft / mcfg.seconds) * 100));
+                const cell = Math.floor(memorySize / Math.max(mcfg.cols, mcfg.rows));
+                const iconCls = mcfg.cols >= 6 ? 'w-[58%] h-[58%]' : 'w-[56%] h-[56%]';
+                return (
                 <div className="w-full h-full flex flex-col p-2 sm:p-4 pt-14 sm:pt-16 relative overflow-hidden">
-                  <div className="w-full max-w-[calc(100%-4rem)] mx-auto flex justify-between items-center bg-neutral-900 border border-neutral-800 px-2 sm:px-3 py-1.5 rounded-xl shadow-md text-white font-bold z-10 shrink-0 mb-2">
+                  <div className="w-full max-w-[calc(100%-4rem)] mx-auto flex justify-between items-center bg-neutral-900 border border-neutral-800 px-2 sm:px-3 py-1.5 rounded-xl shadow-md text-white font-bold z-10 shrink-0 mb-1">
                     <div className="flex gap-1.5 sm:gap-3 items-center text-[10px] sm:text-xs">
-                      <span className="flex items-center gap-1"><Clock size={12} className="text-yellow-400"/> {formatTime(memStats.time)}</span>
+                      <span data-testid="memory-level" className="px-1.5 py-0.5 rounded-md bg-fuchsia-600 text-white font-black">Nivel {memLevel}</span>
+                      <span data-testid="memory-timer" className={`flex items-center gap-1 ${lowTime ? 'text-red-400 animate-pulse' : ''}`}><Clock size={12} className={lowTime ? 'text-red-400' : 'text-yellow-400'}/> {formatTime(memTimeLeft)}</span>
                       <span className="flex items-center gap-1 hidden sm:flex"><RotateCcw size={12} className="text-blue-400"/> Mov: {memStats.moves}</span>
                       <span className="flex items-center gap-1 text-red-400 hidden sm:flex">❌ Err: {memStats.errors}</span>
                     </div>
                     <div className="text-[10px] sm:text-xs">Pts: <span className="text-yellow-400 font-black">{score}</span></div>
                     <div className="flex gap-1 sm:gap-2">
-                       <button onClick={useMemoryHint} disabled={memStats.hints === 0 || isMemoryPaused} className="px-2 py-1 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 rounded-lg flex items-center gap-1 text-[10px] sm:text-xs border border-yellow-500/30">
+                       <button onClick={useMemoryHint} disabled={memStats.hints === 0 || isMemoryPaused} className="px-2 py-1 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 rounded-lg flex items-center gap-1 text-[10px] sm:text-xs border border-yellow-500/30 text-white">
                           <Lightbulb size={12} className="text-yellow-400" /> <span className="hidden sm:inline">({memStats.hints})</span>
                        </button>
                        <button onClick={() => setIsMemoryPaused(!isMemoryPaused)} className="px-2 py-1 bg-neutral-800 hover:bg-neutral-700 rounded-lg flex items-center gap-1 text-[10px] sm:text-xs text-yellow-400">
@@ -3114,36 +3242,59 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                        </button>
                     </div>
                   </div>
+                  <div className="w-full max-w-[calc(100%-4rem)] mx-auto mb-2 shrink-0 z-10" role="progressbar" aria-label="Tiempo del nivel" aria-valuemin={0} aria-valuemax={mcfg.seconds} aria-valuenow={memTimeLeft}>
+                    <div className="h-2 rounded-full bg-neutral-800 overflow-hidden">
+                      <div data-testid="memory-timebar" className={`h-full rounded-full transition-all duration-1000 ease-linear ${lowTime ? 'bg-red-500 animate-pulse' : 'bg-emerald-400'}`} style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="flex justify-between text-[10px] mt-0.5 font-bold">
+                      <span className="text-neutral-400">{mcfg.theme} · {mcfg.cards} cartas</span>
+                      <span role="status" aria-live="polite" className="text-red-400">{lowTime ? '¡Date prisa!' : ''}</span>
+                      {memStreak >= 2 ? <span data-testid="memory-streak" className="text-orange-300">🔥 Racha x{memStreak}</span> : <span />}
+                    </div>
+                  </div>
 
-                  {isMemoryPaused && !isWon && renderUnifiedPauseOverlay(() => setIsMemoryPaused(false), () => setGamePhase('menu'))}
+                  {isMemoryPaused && !isWon && !memLevelDone && renderUnifiedPauseOverlay(() => setIsMemoryPaused(false), () => setGamePhase('menu'))}
 
-                  {/* CAJA DE MEMORAMA CON GRID DINÁMICO RESTRINGIDO PARA EVITAR DESBORDES */}
+                  {memLevelDone && (
+                    <div data-testid="memory-level-complete" role="status" className="absolute inset-0 z-40 flex items-center justify-center bg-neutral-950/85 backdrop-blur-sm p-4">
+                      <div className="text-center text-white bg-gradient-to-br from-fuchsia-600 to-indigo-700 border border-white/30 rounded-3xl px-6 py-5 shadow-2xl max-w-xs w-full" style={{ animation: 'gz-pop .5s ease-out' }}>
+                        <p className="text-2xl font-black uppercase">¡Nivel {memLevelDone.level} completado!</p>
+                        <div className="flex gap-1.5 justify-center my-2">{[1, 2, 3].map((st) => <span key={st} className={`text-3xl ${st <= memLevelDone.stars ? 'drop-shadow-[0_0_10px_rgba(250,204,21,0.9)]' : 'opacity-30 grayscale'}`}>⭐</span>)}</div>
+                        <p className="text-sm font-bold">Bono: <span className="text-yellow-300">+{memLevelDone.bonus}</span> <span className="text-white/70 text-xs">(tiempo +{memLevelDone.timeBonus})</span></p>
+                        <p className="text-xs text-white/80 mt-1">Siguiente: nivel {memLevelDone.level + 1} · {getMemoryLevelConfig(memLevelDone.level + 1).cards} cartas · {getMemoryLevelConfig(memLevelDone.level + 1).theme}</p>
+                        <button type="button" data-testid="memory-next-level" onClick={advanceMemory} className="mt-3 px-5 py-2.5 rounded-xl bg-yellow-400 text-black font-black text-xs uppercase hover:scale-105 transition-all">Siguiente nivel</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* CAJA DE MEMORAMA: celdas cuadradas calculadas para que la cuadrícula nunca se desborde */}
                   <div className="flex-1 w-full flex items-center justify-center min-h-0 overflow-hidden my-auto p-1">
-                     <div className="grid gap-1 sm:gap-1.5 mx-auto"
-                         style={{ 
-                            width: memorySize, height: memorySize,
-                            gridTemplateColumns: `repeat(${MEMORY_DIFFICULTIES[memSettings.diff].cols}, minmax(0, 1fr))`, 
-                            gridTemplateRows: `repeat(${MEMORY_DIFFICULTIES[memSettings.diff].rows}, minmax(0, 1fr))` 
+                     <div className="grid gap-1.5 sm:gap-2 mx-auto" data-testid="memory-grid"
+                         style={{
+                            width: cell * mcfg.cols, height: cell * mcfg.rows,
+                            gridTemplateColumns: `repeat(${mcfg.cols}, minmax(0, 1fr))`,
+                            gridTemplateRows: `repeat(${mcfg.rows}, minmax(0, 1fr))`
                          }}>
                       {memoryCards.map((card, idx) => {
                         const isFlipped = card.flipped || memoryMatched.includes(idx) || card.isHint;
-                        const cols = MEMORY_DIFFICULTIES[memSettings.diff].cols;
-                        const textSize = cols >= 10 ? 'text-[10px] sm:text-xs md:text-sm' : cols >= 8 ? 'text-xs sm:text-sm md:text-base' : cols >= 6 ? 'text-sm sm:text-lg md:text-xl' : 'text-lg sm:text-2xl md:text-3xl';
-                        
+                        const art = MEMORY_ICON_BY_ID[card.content];
+                        const ArtIcon = art && art.Icon;
                         return (
-                          <div key={card.id} 
+                          <div key={card.id}
+                               data-testid="memory-card"
+                               data-card-id={card.content}
                                onClick={() => handleFlipCard(idx)}
                                className={`w-full h-full cursor-pointer ${card.errorAnim ? 'animate-shake' : ''}`}
                                style={{ perspective: '1000px', touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}>
-                            <div className={`w-full h-full absolute transition-all duration-500 rounded-sm sm:rounded-md shadow-sm border ${memoryMatched.includes(idx) ? 'border-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.45)]' : 'border-[#34415f]'}`}
+                            <div className={`w-full h-full absolute transition-all duration-500 rounded-md sm:rounded-lg shadow-sm border ${memoryMatched.includes(idx) ? 'border-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.45)]' : 'border-[#34415f]'}`}
                                  style={{ transformStyle: 'preserve-3d', transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)', transformOrigin: 'center center' }}>
-                              <div className="absolute w-full h-full backface-hidden bg-gradient-to-br from-[#27324d] to-[#161e31] rounded-sm sm:rounded-md flex items-center justify-center overflow-hidden hover:border-amber-300 transition-colors"
+                              <div className="absolute w-full h-full backface-hidden bg-gradient-to-br from-[#27324d] to-[#161e31] rounded-md sm:rounded-lg flex items-center justify-center overflow-hidden hover:border-amber-300 transition-colors"
                                    style={{ backfaceVisibility: 'hidden' }}>
                                 <Sparkles className="absolute text-yellow-400/30 w-1/3 h-1/3" />
                               </div>
-                              <div className={`absolute w-full h-full backface-hidden rounded-sm sm:rounded-md flex items-center justify-center ${textSize} bg-[#eee6d6] text-neutral-800`}
+                              <div className="absolute w-full h-full backface-hidden rounded-md sm:rounded-lg flex items-center justify-center bg-[#eee6d6] text-neutral-800"
                                    style={{ backfaceVisibility: 'hidden', transform: 'rotateY(180deg)' }}>
-                                <span className={memoryMatched.includes(idx) ? 'animate-bounce' : ''}>{card.content}</span>
+                                {ArtIcon ? <ArtIcon className={`${iconCls} ${memoryMatched.includes(idx) ? 'animate-bounce' : ''}`} style={{ color: art.color }} aria-hidden="true" /> : null}
                               </div>
                             </div>
                           </div>
@@ -3152,7 +3303,8 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* GAMEOVER PARA 2048, TETRIS, MEMORY Y NINJA */}
               {gamePhase === 'gameover' && activeGame !== 'clicker' && (
@@ -3170,10 +3322,22 @@ export default function GamesZone({ currentUser, isLight, exclusive = false }) {
                       </div>
                     )}
 
-                    <p className="text-xs sm:text-sm text-neutral-300 mb-6">Puntuación obtenida: <strong className="text-yellow-400 text-xl sm:text-2xl block mt-1">{score}</strong></p>
-                    
+                    {activeGame === 'memory' && !isWon && (
+                      <p data-testid="memory-timeup" className="text-sm font-bold text-orange-300 mb-3">⏱️ Se acabó el tiempo en el Nivel {memLevel}</p>
+                    )}
+                    <p className="text-xs sm:text-sm text-neutral-300 mb-2">Puntuación obtenida: <strong className="text-yellow-400 text-xl sm:text-2xl block mt-1">{score}</strong></p>
+                    {(activeGame === 'memory' || activeGame === 'tetris' || activeGame === '2048') && (
+                      <p data-testid="personal-record" className="text-xs text-neutral-400 mb-5">🏆 Tu récord personal: <b className="text-yellow-300">{highScores[activeGame] || 0}</b> — ¡vuelve a intentarlo para superarlo!</p>
+                    )}
+
+                    {/* FUTURO: ANUNCIO / VIDEO PROMOCIONAL DE CAPIBARAML (Memorama, Tetris y 2048).
+                        Aquí se mostrará el video para continuar/reintentar el nivel o punto actual.
+                          - Video completado  -> continuar/reintentar el nivel o punto actual conservando el progreso.
+                          - Video quitado, cerrado o cancelado sin completarse -> restartFromBeginning() (juego completo desde el principio).
+                        Mientras no exista el video, el botón de abajo ya aplica la regla de "cancelado": reinicia desde el principio.
+                        El récord personal nunca se borra. */}
                     <div className="flex flex-wrap gap-2 sm:gap-3 justify-center w-full max-w-md">
-                      <button onClick={startPlaying} className="px-4 sm:px-5 py-2.5 sm:py-3 bg-yellow-400 text-black font-black rounded-xl text-xs uppercase shadow-lg hover:scale-105 transition-all flex items-center gap-2 flex-1 justify-center min-w-[140px]"><RotateCcw size={16} /> Volver a Jugar</button>
+                      <button data-testid="restart-from-beginning" onClick={restartFromBeginning} className="px-4 sm:px-5 py-2.5 sm:py-3 bg-yellow-400 text-black font-black rounded-xl text-xs uppercase shadow-lg hover:scale-105 transition-all flex items-center gap-2 flex-1 justify-center min-w-[140px]"><RotateCcw size={16} /> Volver a Jugar</button>
                       <button onClick={() => handleShareScore(activeGame === '2048' ? '2048 Classic' : activeGame === 'tetris' ? 'Cyber Tetris Pro' : activeGame === 'memory' ? 'Memoria Pro' : 'Ninja Cut', score)} className="px-4 sm:px-5 py-2.5 sm:py-3 bg-green-600 hover:bg-green-700 text-white font-black rounded-xl text-xs uppercase shadow-lg transition-all flex items-center gap-2 flex-1 justify-center min-w-[140px]"><Share2 size={16} /> Compartir</button>
                       <button onClick={() => setGamePhase('menu')} className="px-4 sm:px-5 py-2.5 sm:py-3 bg-neutral-800 text-neutral-300 font-bold rounded-xl text-xs hover:bg-neutral-700 transition-all border border-neutral-700 flex items-center gap-2 justify-center w-full"><Home size={16} /> Menú Principal</button>
                     </div>

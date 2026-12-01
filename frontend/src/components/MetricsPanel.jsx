@@ -10,7 +10,7 @@ const LABELS = {
   product_click: 'Clics a ofertas / productos', terminal_click: 'Clics a terminales',
   video_view: 'Videos vistos', video_change: 'Cambios de video', video_reaction: 'Reacciones en videos', video_cta: 'Clics de compra en videos',
   share_open: 'Menús de compartir abiertos', share_send: 'Envíos / copias de enlace', share_network: 'Envíos por red',
-  game_start: 'Partidas iniciadas', game_end: 'Partidas terminadas', challenge_share: 'Retos compartidos', challenge_accept: 'Retos aceptados', play_seconds: 'Tiempo de juego',
+  game_start: 'Partidas iniciadas', game_end: 'Partidas terminadas', challenge_share: 'Retos compartidos', challenge_accept: 'Retos aceptados', game_restart: 'Reinicios desde el principio', play_seconds: 'Tiempo de juego',
   bot_open: 'Aperturas del asistente', bot_message: 'Mensajes al asistente', bot_suggestion: 'Sugerencias rápidas usadas', bot_seconds: 'Tiempo con el asistente', active_seconds: 'Tiempo activo en el sitio',
 };
 const SECONDS = new Set(['play_seconds', 'bot_seconds', 'active_seconds']);
@@ -259,11 +259,13 @@ export default function MetricsPanel({ http }) {
               <Card label="Partidas terminadas" value={fmtN(n('game_end'))} />
               <Card label="Retos aceptados" value={fmtN(n('challenge_accept'))} />
               <Card label="Tiempo de juego" value={fmtDuration(n('play_seconds'))} />
+              <Card label="Reinicios desde el principio" value={fmtN(n('game_restart'))} />
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <TopList title="Partidas por juego" entries={entries('game_start')} />
               <TopList title="Tiempo por juego" entries={entries('play_seconds')} unit="s" />
               <TopList title="Retos aceptados por juego" entries={entries('challenge_accept')} />
+              <TopList title="Reinicios por juego" entries={entries('game_restart')} />
             </div>
           </Block>
 

@@ -979,6 +979,7 @@ METRIC_DEFS: Dict[str, Dict[str, bool]] = {
     "game_end": {"detail": True},
     "challenge_share": {"detail": True},
     "challenge_accept": {"detail": True},
+    "game_restart": {"detail": True},
     "play_seconds": {"detail": True, "secs": True},
     # asistente y tiempo activo
     "bot_open": {"detail": False},
