@@ -19,6 +19,8 @@ import {
 } from "react-icons/fa";
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
+import { track, setBotActive } from '../metrics';
+import { toPublicProduct, toPublicCoupon, pickVisibleProducts, isCouponActive, detectBankQuery } from './chatPublicData';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 const API = BACKEND_URL;
@@ -387,8 +389,15 @@ const filterStrictCatalog = (userText, catalog) => {
   return { status: 'GENERAL_CHAT', items: [], budget, categoryLabel: '' };
 };
 
-export default function ChatbotWidget({ isLight, cupones, products, isMobileDevice = false, hasBottomNav = false, compact = false }) {
+export default function ChatbotWidget({ isLight, cupones, products, bankCupones, exclusiveProducts, onOpenTarget, isMobileDevice = false, hasBottomNav = false, compact = false }) {
   const [showChatWindow, setShowChatWindow] = useState(false);
+  // Métricas: aperturas del asistente y tiempo activo con la ventana abierta (el latido solo cuenta con la pestaña visible).
+  useEffect(() => {
+    if (!showChatWindow) return undefined;
+    track('bot_open');
+    setBotActive(true);
+    return () => setBotActive(false);
+  }, [showChatWindow]);
   // Cierre con Escape y sin scroll de fondo mientras el chat ocupa la pantalla en móvil.
   useEffect(() => {
     if (!showChatWindow) return undefined;
@@ -432,6 +441,7 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [localCupones, setLocalCupones] = useState([]);
+  const [localBank, setLocalBank] = useState([]);
   const [localProducts, setLocalProducts] = useState([]);
   const [visibleCounts, setVisibleCounts] = useState({});
   const [toastMessage, setToastMessage] = useState('');
@@ -446,21 +456,24 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
   ]);
 
   useEffect(() => {
-    // Si la App ya le pasa el catálogo por props, no se vuelve a descargar
-    // (antes /products —1.3 MB sin comprimir— se pedía dos veces al cargar).
+    // Si la App ya le pasa el catálogo por props (misma fuente y misma vigencia que la página), no se vuelve a descargar.
     if (Array.isArray(cupones) && Array.isArray(products)) return undefined;
 
     const syncCatalog = async () => {
       try {
-        const [cupRes, prodRes] = await Promise.all([
+        const [cupRes, bankRes, prodRes] = await Promise.all([
           axios.get(`${API}/offers?type=cupon`).catch(() => null),
+          axios.get(`${API}/offers?type=bancario`).catch(() => null),
           axios.get(`${API}/products`).catch(() => null),
         ]);
         if (cupRes && Array.isArray(cupRes.data)) {
-          setLocalCupones(cupRes.data.map(decodeCouponIfNeeded));
+          setLocalCupones(cupRes.data.map(toPublicCoupon));
+        }
+        if (bankRes && Array.isArray(bankRes.data)) {
+          setLocalBank(bankRes.data.map(toPublicCoupon));
         }
         if (prodRes && Array.isArray(prodRes.data)) {
-          setLocalProducts(prodRes.data);
+          setLocalProducts(pickVisibleProducts(prodRes.data).map(toPublicProduct));
         }
       } catch (e) {}
     };
@@ -470,30 +483,25 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
     return () => clearInterval(interval);
   }, []);
 
+  // Con props, la página manda: si ya no hay cupones/promociones/productos, el bot tampoco los muestra (sin datos viejos).
   useEffect(() => {
-    if (Array.isArray(cupones) && cupones.length > 0) {
-      setLocalCupones(cupones.map(decodeCouponIfNeeded));
-    }
+    if (Array.isArray(cupones)) setLocalCupones(cupones.map(toPublicCoupon));
   }, [cupones]);
 
   useEffect(() => {
-    if (Array.isArray(products) && products.length > 0) {
-      setLocalProducts(products);
-    }
+    if (Array.isArray(bankCupones)) setLocalBank(bankCupones.map(toPublicCoupon));
+  }, [bankCupones]);
+
+  useEffect(() => {
+    if (Array.isArray(products)) setLocalProducts(products.map(toPublicProduct));
   }, [products]);
 
-  const activeValidCupones = useMemo(() => {
-    const now = Date.now();
-    return localCupones.filter((c) => {
-      if (!c) return false;
-      if (!c.expires_at) return true;
-      const expTime = new Date(c.expires_at).getTime();
-      return isNaN(expTime) || expTime > now;
-    });
-  }, [localCupones]);
+  const activeValidCupones = useMemo(() => localCupones.filter(isCouponActive), [localCupones]);
+  const activeValidBank = useMemo(() => localBank.filter(isCouponActive), [localBank]);
 
+  // Mismo criterio que el catálogo de la página: productos activos y sin tarjetas promocionales.
   const activeValidProducts = useMemo(() => {
-    return localProducts.filter((p) => p && p.active !== false);
+    return localProducts.filter((p) => p && p.active !== false && !p.is_promo_card);
   }, [localProducts]);
 
   const [showGreeting, setShowGreeting] = useState(true);
@@ -643,22 +651,11 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
     const listToRender = customList || activeValidCupones;
 
     if (!listToRender || listToRender.length === 0) {
-      return (
-        <div className="flex flex-col gap-2.5">
-          <div className="p-3 bg-neutral-900 text-yellow-400 rounded-xl text-xs font-bold text-center border border-yellow-400/30">
-            {budgetAsked
-              ? `⚡ Por ahora no tenemos un cupón activo aplicable para $${budgetAsked.toLocaleString('en-US')}.`
-              : '⚡ No hay cupones activos en este momento. ¡Únete a nuestro WhatsApp para avisarte en cuanto salgan!'}
-          </div>
-          <a
-            href={WHATSAPP_GROUP_LINK}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full bg-[#25D366] text-black font-black py-2.5 px-3 rounded-xl text-xs uppercase flex items-center justify-center gap-2 border-2 border-black shadow"
-          >
-            <FaWhatsapp size={16} /> Avisarme en WhatsApp
-          </a>
-        </div>
+      return renderEmptyAlternatives(
+        budgetAsked
+          ? `⚡ Por ahora no tenemos un cupón activo aplicable para $${budgetAsked.toLocaleString('en-US')}.`
+          : '⚡ No hay cupones activos en este momento.',
+        { showOffers: true, showBank: activeValidBank.length > 0 },
       );
     }
 
@@ -713,9 +710,117 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
                 <span>Copiar cupón e ir a comprar</span>
                 <ExternalLink size={13} strokeWidth={2.5} />
               </button>
+              {(matchedCupon.id || matchedCupon._id) && (
+                <button type="button" data-testid="bot-open-coupon" onClick={() => goTo('coupon', matchedCupon.id || matchedCupon._id)} className="w-full bg-black/10 hover:bg-black/20 text-black font-bold py-1.5 px-3 rounded-full text-[11px]">
+                  Ver este cupón en la página
+                </button>
+              )}
             </div>
           );
         })}
+        <button type="button" onClick={() => goTo('section', 'cupones')} className="w-full bg-black text-yellow-400 font-black py-2 px-3 rounded-xl text-[11px] uppercase">
+          🎟️ Ver todos los cupones
+        </button>
+        {activeValidBank.length > 0 && (
+          <button type="button" onClick={() => goTo('section', 'bancarios')} className="w-full bg-[#2968C8] text-white font-black py-2 px-3 rounded-xl text-[11px] uppercase border-2 border-black">
+            💳 También hay {activeValidBank.length} promociones bancarias
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  // Navega dentro de la página (sección, tarjeta, cupón, promoción o detalle de producto) y cierra el chat.
+  const goTo = (type, id) => {
+    setShowChatWindow(false);
+    if (typeof onOpenTarget === 'function') onOpenTarget(type, id);
+  };
+
+  const fmtMoney = (n) => `$${Number(n).toLocaleString('en-US')}`;
+  const shortDate = (v) => {
+    if (!v) return '';
+    try { return new Date(v).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' }); } catch { return ''; }
+  };
+
+  // Alternativas cuando no hay resultados (siempre con acción útil, nunca un callejón sin salida).
+  const renderEmptyAlternatives = (message, { showOffers = true, showBank = false, showCoupons = false } = {}) => (
+    <div className="flex flex-col gap-2.5" data-testid="bot-empty">
+      <div className="p-3 bg-neutral-900 text-yellow-400 rounded-xl text-xs font-bold text-center border border-yellow-400/30">{message}</div>
+      <div className="grid grid-cols-1 gap-2">
+        {showCoupons && (
+          <button type="button" onClick={() => goTo('section', 'cupones')} className="w-full bg-[#FFE600] text-black font-black py-2.5 px-3 rounded-xl text-xs uppercase border-2 border-black shadow">
+            🎟️ Ver cupones vigentes ({activeValidCupones.length})
+          </button>
+        )}
+        {showBank && (
+          <button type="button" onClick={() => goTo('section', 'bancarios')} className="w-full bg-[#2968C8] text-white font-black py-2.5 px-3 rounded-xl text-xs uppercase border-2 border-black shadow">
+            💳 Ver promociones bancarias ({activeValidBank.length})
+          </button>
+        )}
+        {showOffers && (
+          <button type="button" onClick={() => goTo('section', 'productos')} className="w-full bg-white text-black font-black py-2.5 px-3 rounded-xl text-xs uppercase border-2 border-black shadow">
+            🔥 Ver ofertas activas
+          </button>
+        )}
+        <p className="text-[11px] font-bold opacity-80 text-center">O dime qué producto buscas (ej. “laptop $10,000”) y te lo busco.</p>
+        <a href={WHATSAPP_GROUP_LINK} target="_blank" rel="noopener noreferrer" className="w-full bg-[#25D366] text-black font-black py-2.5 px-3 rounded-xl text-xs uppercase flex items-center justify-center gap-2 border-2 border-black shadow">
+          <FaWhatsapp size={16} /> Avisarme en WhatsApp
+        </a>
+      </div>
+    </div>
+  );
+
+  const renderBankPromoCards = (list, bankName, budgetAsked, note) => {
+    if (!list || list.length === 0) {
+      const what = bankName ? `de ${bankName}` : 'bancarias';
+      return renderEmptyAlternatives(
+        budgetAsked
+          ? `💳 No hay promociones ${what} aplicables para ${fmtMoney(budgetAsked)} en este momento.`
+          : `💳 Ahorita no hay promociones ${what} vigentes en la página.`,
+        { showOffers: true, showCoupons: activeValidCupones.length > 0, showBank: Boolean(bankName) && activeValidBank.length > 0 },
+      );
+    }
+    return (
+      <div className="flex flex-col gap-3 mt-1" data-testid="bot-bank-cards">
+        <p className="text-xs font-black leading-snug">
+          {note || (bankName ? `¡Estas son las promociones de ${bankName} vigentes! 💳🔥` : '¡Estas son las promociones bancarias vigentes hoy! 💳🔥')}
+          {budgetAsked ? ` (aplican para ${fmtMoney(budgetAsked)})` : ''}
+        </p>
+        {list.slice(0, 6).map((promo, idx) => {
+          const id = promo.id || promo._id;
+          const exp = shortDate(promo.expires_at);
+          return (
+            <div key={id || idx} data-testid="bot-bank-card" className="bg-[#16224F] text-white border-2 border-[#2968C8] rounded-2xl p-3 shadow-lg flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase bg-white text-[#16224F] px-2 py-0.5 rounded-full">{promo.bankName || 'Banco'}</span>
+                {exp && <span className="text-[10px] font-bold text-[#B9C4E6]">⏰ Vigencia: {exp}</span>}
+              </div>
+              <p className="text-sm font-black leading-tight">{promo.title || 'Promoción con tarjeta'}</p>
+              {promo.description && <p className="text-[11px] text-[#B9C4E6] leading-snug line-clamp-2">{promo.description}</p>}
+              <p className="text-[11px] font-bold text-[#B9C4E6]">
+                {promo.min_purchase ? `Compra mínima ${fmtMoney(promo.min_purchase)}` : 'Sin compra mínima'}
+                {promo.max_discount ? ` · Tope ${fmtMoney(promo.max_discount)}` : ''}
+              </p>
+              {promo.code && (
+                <div className="text-center font-black text-xs bg-white/10 py-1 rounded border border-white/20 font-mono">
+                  CÓDIGO: <span className="text-yellow-300 tracking-wider">{maskCode(promo.code)}</span>
+                </div>
+              )}
+              <button type="button" onClick={() => handleCopiarIrMercadoLibre(promo)} className="w-full bg-[#3483FA] hover:bg-[#2968C8] text-white font-black py-2 px-3 rounded-full text-[11px] uppercase flex items-center justify-center gap-1.5">
+                <span>{promo.code ? 'Copiar código e ir a comprar' : 'Ver promoción e ir a comprar'}</span>
+                <ExternalLink size={13} strokeWidth={2.5} />
+              </button>
+              {id && (
+                <button type="button" data-testid="bot-open-bank" onClick={() => goTo('bank', id)} className="w-full bg-white/10 hover:bg-white/20 text-white font-bold py-1.5 px-3 rounded-full text-[11px]">
+                  Ver esta promoción en la página
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button type="button" onClick={() => goTo('section', 'bancarios')} className="w-full bg-[#2968C8] text-white font-black py-2 px-3 rounded-xl text-[11px] uppercase border-2 border-black">
+          💳 Ver todas las promociones bancarias
+        </button>
       </div>
     );
   };
@@ -733,6 +838,8 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
         </p>
 
         {visibleItems.map((prod, idx) => {
+          const prodId = prod.id || prod._id;
+          const isExclusiveItem = prod.is_exclusive === true || prod.is_exclusive === 'true' || prod.is_exclusive === 1;
           const title = prod.title || prod.nombre || 'Oferta Destacada';
           const finalPrice = Number(prod.discount_price || prod.precio || 0);
           const origPrice = Number(prod.original_price || 0);
@@ -794,6 +901,11 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
               >
                 <ShoppingBag size={13} /> Ver Oferta en Mercado Libre
               </a>
+              {prodId && (
+                <button type="button" data-testid="bot-open-product" onClick={() => goTo(isExclusiveItem ? 'exclusive' : 'product', prodId)} className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-1.5 px-3 rounded-full text-[11px]">
+                  Ver detalle en la página
+                </button>
+              )}
             </div>
           );
         })}
@@ -911,6 +1023,7 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
     if (msg.isSocialLinks) return renderSocialLinksCard();
     if (msg.isMercadoPagoCard) return renderMercadoPagoTerminalCard();
     if (msg.isCuponesCard) return renderCuponesDirectCards(msg.customCupones, msg.budgetAsked);
+    if (msg.isBankCard) return renderBankPromoCards(msg.customBank, msg.bankName, msg.budgetAsked, msg.note);
     if (msg.isProductCards) return renderProductCards(msg.matchedProducts, msg.introText, msgIndex);
     if (msg.isExternalSearch) return renderExternalSearchCard(msg.searchQuery, msg.customReason);
 
@@ -918,8 +1031,10 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
     return <div>{renderMessageTextWithFormat(text)}</div>;
   };
 
-  const processAndSendMessage = async (textToSend) => {
+  const processAndSendMessage = async (textToSend, source) => {
     if (!textToSend.trim()) return;
+    track('bot_message');
+    if (source === 'sugerencia') track('bot_suggestion', textToSend);
 
     const userText = textToSend.trim();
     const lowerText = normalizeStr(userText);
@@ -1053,7 +1168,40 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
 
     if (hasWholeWord(lowerText, ['terminal', 'terminales', 'point', 'lector', 'mercado pago'])) {
       setTimeout(() => {
-        setChatMessages((prev) => [...prev, { sender: 'bot', isMercadoPagoCard: true }]);
+        const exclusives = (Array.isArray(exclusiveProducts) ? exclusiveProducts : []).map(toPublicProduct).filter((p) => p && p.active !== false);
+        setChatMessages((prev) => [
+          ...prev,
+          { sender: 'bot', isMercadoPagoCard: true },
+          ...(exclusives.length > 0
+            ? [{ sender: 'bot', isProductCards: true, matchedProducts: exclusives, introText: '⭐ Estas son las terminales y ofertas exclusivas que tenemos publicadas ahora mismo:' }]
+            : []),
+        ]);
+        setIsTyping(false);
+      }, 250);
+      return;
+    }
+
+    // Promociones / cupones / ofertas bancarias (misma fuente y vigencia que la sección de la página)
+    const bankQuery = detectBankQuery(userText);
+    if (bankQuery.isBank) {
+      const bankBudget = extractBudget(userText);
+      const byBudget = (list) => (bankBudget && bankBudget > 0
+        ? list.filter((c) => { const min = Number(c.min_purchase || 0); return min === 0 || bankBudget >= min; })
+        : list);
+      const allBank = byBudget(activeValidBank);
+      let shown = allBank;
+      let note = null;
+      if (bankQuery.bank) {
+        const only = allBank.filter((c) => c.bankId === bankQuery.bank.id);
+        if (only.length > 0) shown = only;
+        else if (allBank.length > 0) { note = `Ahorita no hay promociones de ${bankQuery.bank.name}, pero estas otras promociones bancarias sí están vigentes 💳`; }
+        else shown = [];
+      }
+      setTimeout(() => {
+        setChatMessages((prev) => [
+          ...prev,
+          { sender: 'bot', isBankCard: true, customBank: shown, bankName: bankQuery.bank ? bankQuery.bank.name : '', budgetAsked: bankBudget, note },
+        ]);
         setIsTyping(false);
       }, 250);
       return;
@@ -1095,8 +1243,9 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
       try {
         const res = await axios.get(`${API}/products`, { timeout: 45000 });
         if (Array.isArray(res.data)) {
-          setLocalProducts(res.data);
-          catalogToSearch = res.data.filter((p) => p && p.active !== false);
+          const visible = pickVisibleProducts(res.data).map(toPublicProduct);
+          setLocalProducts(visible);
+          catalogToSearch = visible.filter((p) => p && p.active !== false && !p.is_promo_card);
         }
       } catch (e) {}
     }
@@ -1313,28 +1462,28 @@ export default function ChatbotWidget({ isLight, cupones, products, isMobileDevi
             >
               <button
                 type="button"
-                onClick={() => processAndSendMessage('¡Quiero un cupón de descuento urgente!')}
+                onClick={() => processAndSendMessage('¡Quiero un cupón de descuento urgente!', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-yellow-400 text-black font-black text-[11px] hover:bg-yellow-300 transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 🎟️ Cupones Hoy
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('Muéstrame las ofertas top')}
+                onClick={() => processAndSendMessage('Muéstrame las ofertas top', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-red-600 text-white font-black text-[11px] hover:bg-red-700 transition shadow-sm cursor-pointer flex items-center gap-1"
               >
                 <Flame size={12} /> Ofertas Top
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('¿Qué terminales Point de Mercado Pago me recomiendas?')}
+                onClick={() => processAndSendMessage('¿Qué terminales Point de Mercado Pago me recomiendas?', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-blue-600 text-white font-black text-[11px] hover:bg-blue-500 transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 💳 Terminales Point
               </button>
               <button
                 type="button"
-                onClick={() => processAndSendMessage('Pásame sus redes oficiales y WhatsApp')}
+                onClick={() => processAndSendMessage('Pásame sus redes oficiales y WhatsApp', 'sugerencia')}
                 className="flex-1 basis-[calc(50%-0.25rem)] min-h-[36px] text-center justify-center px-2 py-1.5 rounded-full bg-[#25D366] text-black font-black text-[11px] hover:bg-[#20bd5a] transition shadow-sm cursor-pointer inline-flex items-center justify-center"
               >
                 💬 WhatsApp y Redes

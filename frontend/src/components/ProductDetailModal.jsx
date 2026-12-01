@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink, Share2, X } from 'lucide-react';
 import { useDialogBehavior } from './ui';
+import { track } from '../metrics';
 
 const money = (n) => {
   const v = Number(n);
@@ -21,6 +22,7 @@ export default function ProductDetailModal({ product, kind = 'product', remainin
   useDialogBehavior(Boolean(product), onClose);
   const [imgIdx, setImgIdx] = useState(0);
   useEffect(() => { setImgIdx(0); }, [product]);
+  useEffect(() => { if (product) track('product_modal_open', product.title || product.nombre); }, [product]);
   if (!product || typeof document === 'undefined') return null;
 
   const title = product.title || product.nombre || 'Producto';
@@ -123,6 +125,7 @@ export default function ProductDetailModal({ product, kind = 'product', remainin
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="product-modal-buy"
+                onClick={() => track(kind === 'exclusive' ? 'terminal_click' : 'product_click', product.title || product.nombre)}
                 className="flex-1 min-h-[48px] rounded-md bg-[#3483FA] hover:bg-[#2968C8] text-white font-bold text-sm flex items-center justify-center gap-2 px-4"
               >
                 {kind === 'exclusive' ? 'Comprar ahora' : 'Ver en Mercado Libre'} <ExternalLink className="w-4 h-4" aria-hidden="true" />
