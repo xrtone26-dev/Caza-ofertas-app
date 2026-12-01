@@ -89,6 +89,7 @@ import { SOCIAL_LINKS } from './siteConfig';
 
 const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 import { initMetrics, track } from './metrics';
+import { useUserAccount, AccountChip, AccountModal } from './components/UserAccount';
 
 const API = BACKEND_URL;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1985,6 +1986,8 @@ function App() {
   );
 
   const isLight = themeMode === 'light';
+  // Cuenta de usuario (opcional): alias, avatar y sincronización de récords. Independiente del panel admin.
+  const account = useUserAccount(API);
 
   const exclusiveProducts = useMemo(() => {
     return products.filter(p => {
@@ -3566,6 +3569,7 @@ function App() {
     !isGamesView && (
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" data-testid="header-controls">
         <VisitorCounter isLight={isLight} compact />
+        <AccountChip account={account} isLight={isLight} compact={isMobileDevice} />
         <button
           type="button"
           onClick={() => setThemeMode(isLight ? 'dark' : 'light')}
@@ -3754,7 +3758,7 @@ function App() {
     <section aria-label="Zona de juegos" id="juegos" className="flex-1 min-h-0 flex flex-col w-full">
       <GamesErrorBoundary renderFallback={(retry) => <GamesPlaceholder isLight={isLight} status="error" onRetry={retry} />}>
         <Suspense fallback={<GamesPlaceholder isLight={isLight} fill />}>
-          <GamesZoneLoader isLight={isLight} exclusive />
+          <GamesZoneLoader isLight={isLight} exclusive account={account} />
         </Suspense>
       </GamesErrorBoundary>
     </section>
@@ -3864,6 +3868,7 @@ function App() {
         );
       })()}
       <ShareMenu share={shareData} onClose={() => setShareData(null)} />
+      <AccountModal account={account} isLight={isLight} />
 
       <AnimatePresence>
         {showToast && (

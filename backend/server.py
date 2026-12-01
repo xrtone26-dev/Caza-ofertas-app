@@ -980,6 +980,9 @@ METRIC_DEFS: Dict[str, Dict[str, bool]] = {
     "challenge_share": {"detail": True},
     "challenge_accept": {"detail": True},
     "game_restart": {"detail": True},
+    "user_register": {"detail": False},
+    "user_login": {"detail": False},
+    "user_logout": {"detail": False},
     "play_seconds": {"detail": True, "secs": True},
     # asistente y tiempo activo
     "bot_open": {"detail": False},
@@ -1222,6 +1225,336 @@ async def admin_metrics(period: str = "7d", month: Optional[str] = None, compare
 @api_router.get("/api/admin/metrics", dependencies=admin_only)
 async def admin_metrics_api(period: str = "7d", month: Optional[str] = None, compare: Optional[str] = None):
     return await _metrics_payload(period, month, compare)
+
+
+# ==========================================================================
+# CUENTAS DE USUARIO (separadas del panel admin)
+# ==========================================================================
+# - Colección `users`: _id (uuid), email (minúsculas, único), alias, alias_lower (único), password_hash (bcrypt),
+#   avatar, progress, created_at, updated_at, last_login.
+# - Tokens: JWT firmado con USER_TOKEN_SECRET (distinto de ADMIN_TOKEN_SECRET) y claim typ="user".
+#   Un token de usuario NO sirve en require_admin (otro secreto, sub != "admin") y viceversa.
+# - Nunca se devuelven email, hash ni token de otras personas; cada usuario solo accede a su propio documento.
+import base64 as _b64
+import uuid as _uuid
+import hashlib as _hashlib
+
+USER_TOKEN_SECRET = os.getenv("USER_TOKEN_SECRET") or hmac.new(
+    ADMIN_TOKEN_SECRET.encode("utf-8"), b"capibaraml-user-token-v1", _hashlib.sha256
+).hexdigest()
+USER_TOKEN_TTL_SECONDS = int(os.getenv("USER_TOKEN_TTL_SECONDS", str(30 * 24 * 60 * 60)))
+if not os.getenv("USER_TOKEN_SECRET"):
+    print("⚠️ USER_TOKEN_SECRET no está configurado: se deriva de ADMIN_TOKEN_SECRET (si ese también es temporal, las sesiones de usuario se pierden al reiniciar).")
+
+USER_MIN_PASSWORD = 8
+USER_MAX_PASSWORD_BYTES = 72  # límite de bcrypt
+USER_ALIAS_RE = re.compile(r"^[A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ][A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ _.\-]{2,19}$")
+USER_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,24}$")
+USER_RESERVED_ALIASES = {"admin", "administrador", "administrator", "root", "capibaraml", "soporte", "moderador", "jugador"}
+USER_AVATAR_PRESETS = {
+    "capi-clasico", "capi-gamer", "capi-estrella", "capi-cazador",
+    "capi-ninja", "capi-rey", "capi-espacial", "capi-fiesta",
+}
+USER_PHOTO_MAX_BYTES = 60_000
+USER_PHOTO_MIME = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",), "image/webp": (b"RIFF",)}
+USER_SCORE_GAMES = ("2048", "tetris", "memory", "ninja", "clicker")
+USER_SCORE_CAP = 100_000_000
+USER_LEVEL_CAP = 10_000
+_user_indexes_ready = False
+
+
+class UserRegisterRequest(BaseModel):
+    alias: str
+    email: str
+    password: str
+    avatar: Optional[Dict[str, Any]] = None
+
+
+class UserLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserProfileUpdate(BaseModel):
+    alias: Optional[str] = None
+    avatar: Optional[Dict[str, Any]] = None
+    current_password: Optional[str] = None
+    new_password: Optional[str] = None
+    prefs: Optional[Dict[str, Any]] = None
+
+
+class UserProgressRequest(BaseModel):
+    highScores: Optional[Dict[str, Any]] = None
+    levels: Optional[Dict[str, Any]] = None
+    player: Optional[Dict[str, Any]] = None
+
+
+def _clean_alias(raw: Any) -> str:
+    alias = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if not USER_ALIAS_RE.match(alias):
+        raise HTTPException(status_code=422, detail="El alias debe tener de 3 a 20 caracteres (letras, números, espacios, punto, guion o guion bajo).")
+    if alias.lower() in USER_RESERVED_ALIASES:
+        raise HTTPException(status_code=422, detail="Ese alias está reservado. Elige otro.")
+    return alias
+
+
+def _clean_email(raw: Any) -> str:
+    email = str(raw or "").strip().lower()
+    if not USER_EMAIL_RE.match(email) or len(email) > 254:
+        raise HTTPException(status_code=422, detail="Escribe un correo válido.")
+    return email
+
+
+def _clean_password(raw: Any) -> str:
+    pw = str(raw or "")
+    if len(pw) < USER_MIN_PASSWORD:
+        raise HTTPException(status_code=422, detail=f"La contraseña debe tener al menos {USER_MIN_PASSWORD} caracteres.")
+    if len(pw.encode("utf-8")) > USER_MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=422, detail="La contraseña es demasiado larga (máximo 72 bytes).")
+    return pw
+
+
+def _clean_avatar(raw: Any) -> Dict[str, Any]:
+    """Acepta {type:'preset', id} o {type:'photo', data:'data:image/...;base64,...'} validando tipo, firma y peso."""
+    if raw is None:
+        return {"type": "preset", "id": "capi-clasico"}
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=422, detail="Avatar inválido.")
+    kind = raw.get("type")
+    if kind == "preset":
+        pid = str(raw.get("id") or "")
+        if pid not in USER_AVATAR_PRESETS:
+            raise HTTPException(status_code=422, detail="Avatar inválido.")
+        return {"type": "preset", "id": pid}
+    if kind == "photo":
+        data = raw.get("data")
+        m = re.match(r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$", data if isinstance(data, str) else "")
+        if not m or len(m.group(2)) > USER_PHOTO_MAX_BYTES * 2:
+            raise HTTPException(status_code=422, detail="La foto debe ser JPG, PNG o WebP y pesar menos de 60 KB.")
+        try:
+            binary = _b64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=True)
+        except Exception:
+            raise HTTPException(status_code=422, detail="La foto no es válida.")
+        if len(binary) > USER_PHOTO_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="La foto es demasiado pesada (máximo 60 KB). Se comprime sola al subirla.")
+        if not any(binary.startswith(sig) for sig in USER_PHOTO_MIME[m.group(1)]) or (
+            m.group(1) == "image/webp" and binary[8:12] != b"WEBP"
+        ):
+            raise HTTPException(status_code=422, detail="El archivo no parece una imagen válida.")
+        return {"type": "photo", "data": f"data:{m.group(1)};base64,{_b64.b64encode(binary).decode('ascii')}"}
+    raise HTTPException(status_code=422, detail="Avatar inválido.")
+
+
+def _int_in(raw: Any, cap: int) -> int:
+    try:
+        v = int(float(raw))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, min(v, cap))
+
+
+def _clean_progress(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normaliza el progreso entrante (solo claves conocidas, enteros acotados)."""
+    raw = raw or {}
+    out: Dict[str, Any] = {"highScores": {}, "levels": {}, "player": {}}
+    hs = raw.get("highScores") if isinstance(raw.get("highScores"), dict) else {}
+    for g in USER_SCORE_GAMES:
+        out["highScores"][g] = _int_in(hs.get(g), USER_SCORE_CAP)
+    lv = raw.get("levels") if isinstance(raw.get("levels"), dict) else {}
+    out["levels"] = {"memory": _int_in(lv.get("memory"), USER_LEVEL_CAP), "tetris": _int_in(lv.get("tetris"), USER_LEVEL_CAP)}
+    pl = raw.get("player") if isinstance(raw.get("player"), dict) else {}
+    out["player"] = {"level": _int_in(pl.get("level"), USER_LEVEL_CAP), "xp": _int_in(pl.get("xp"), USER_SCORE_CAP), "coins": _int_in(pl.get("coins"), USER_SCORE_CAP)}
+    return out
+
+
+def _merge_progress(stored: Optional[Dict[str, Any]], incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Une dos progresos conservando SIEMPRE el valor mayor. Nunca baja un récord."""
+    a, b = _clean_progress(stored), _clean_progress(incoming)
+    out: Dict[str, Any] = {"highScores": {}, "levels": {}, "player": {}}
+    for g in USER_SCORE_GAMES:
+        out["highScores"][g] = max(a["highScores"][g], b["highScores"][g])
+    for k in ("memory", "tetris"):
+        out["levels"][k] = max(a["levels"][k], b["levels"][k])
+    pa, pb = a["player"], b["player"]
+    top = pa if (pa["level"], pa["xp"]) >= (pb["level"], pb["xp"]) else pb
+    out["player"] = {"level": top["level"], "xp": top["xp"], "coins": max(pa["coins"], pb["coins"])}
+    return out
+
+
+def _clean_prefs(raw: Any) -> Dict[str, Any]:
+    prefs: Dict[str, Any] = {}
+    if isinstance(raw, dict) and raw.get("theme") in ("light", "dark"):
+        prefs["theme"] = raw["theme"]
+    return prefs
+
+
+def _public_user(doc: Dict[str, Any], include_email: bool = True) -> Dict[str, Any]:
+    """Vista del PROPIO usuario. Nunca incluye password_hash ni tokens."""
+    out = {
+        "id": doc["_id"],
+        "alias": doc.get("alias"),
+        "avatar": doc.get("avatar") or {"type": "preset", "id": "capi-clasico"},
+        "progress": _clean_progress(doc.get("progress")),
+        "prefs": doc.get("prefs") or {},
+        "created_at": doc.get("created_at").isoformat() + "Z" if doc.get("created_at") else None,
+    }
+    if include_email:
+        out["email"] = doc.get("email")
+    return out
+
+
+def _issue_user_token(user_id: str, tv: int = 0) -> str:
+    now = int(time.time())
+    return jwt.encode(
+        {"sub": user_id, "typ": "user", "tv": int(tv), "iat": now, "exp": now + USER_TOKEN_TTL_SECONDS},
+        USER_TOKEN_SECRET, algorithm="HS256",
+    )
+
+
+async def _ensure_user_indexes():
+    global _user_indexes_ready
+    if _user_indexes_ready:
+        return
+    try:
+        await db.users.create_index("email", unique=True)
+        await db.users.create_index("alias_lower", unique=True)
+        _user_indexes_ready = True
+    except Exception as e:
+        print(f"Error creando índices de users: {e}")
+
+
+async def require_user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Inicia sesión para continuar.")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = jwt.decode(token, USER_TOKEN_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Tu sesión expiró. Inicia sesión de nuevo.")
+    if payload.get("typ") != "user" or not payload.get("sub") or payload.get("sub") == "admin":
+        raise HTTPException(status_code=401, detail="Tu sesión expiró. Inicia sesión de nuevo.")
+    user = await db.users.find_one({"_id": payload["sub"]})
+    if not user or int(payload.get("tv", 0)) != int(user.get("token_version", 0)):
+        raise HTTPException(status_code=401, detail="Tu sesión expiró. Inicia sesión de nuevo.")
+    return user
+
+
+async def _user_register(body: UserRegisterRequest, request: Request):
+    ip = _client_ip(request)
+    _check_rate_limit(f"user-reg:{ip}")
+    alias, email, password = _clean_alias(body.alias), _clean_email(body.email), _clean_password(body.password)
+    avatar = _clean_avatar(body.avatar)
+    await _ensure_user_indexes()
+    if await db.users.find_one({"email": email}):
+        _register_attempt(f"user-reg:{ip}")
+        raise HTTPException(status_code=409, detail="Ese correo ya tiene una cuenta. Inicia sesión.")
+    if await db.users.find_one({"alias_lower": alias.lower()}):
+        raise HTTPException(status_code=409, detail="Ese alias ya está en uso. Prueba con otro.")
+    now = datetime.utcnow()
+    doc = {
+        "_id": str(_uuid.uuid4()), "email": email, "alias": alias, "alias_lower": alias.lower(),
+        "password_hash": _hash_password(password), "avatar": avatar, "prefs": {},
+        "progress": _clean_progress(None), "token_version": 0,
+        "created_at": now, "updated_at": now, "last_login": now,
+    }
+    try:
+        await db.users.insert_one(doc)
+    except Exception:
+        raise HTTPException(status_code=409, detail="Ese correo o alias ya están en uso.")
+    # Cada registro cuenta para el límite para frenar el alta masiva desde una misma IP.
+    _register_attempt(f"user-reg:{ip}")
+    return {"token": _issue_user_token(doc["_id"]), "user": _public_user(doc)}
+
+
+async def _user_login(body: UserLoginRequest, request: Request):
+    ip = _client_ip(request)
+    email = str(body.email or "").strip().lower()[:254]
+    keys = [f"user-login:{ip}", f"user-login-mail:{email}"]
+    for k in keys:
+        _check_rate_limit(k)
+    user = await db.users.find_one({"email": email}) if email else None
+    # Se compara siempre contra un hash para que el tiempo de respuesta no revele si el correo existe.
+    ok = _check_hash(str(body.password or "")[:USER_MAX_PASSWORD_BYTES], (user or {}).get("password_hash") or _DUMMY_HASH)
+    if not user or not ok:
+        for k in keys:
+            _register_attempt(k)
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos.")
+    for k in keys:
+        _failed_attempts.pop(k, None)
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login": datetime.utcnow()}})
+    return {"token": _issue_user_token(user["_id"], user.get("token_version", 0)), "user": _public_user(user)}
+
+
+async def _user_me(user: Dict[str, Any]):
+    return {"user": _public_user(user)}
+
+
+async def _user_update(body: UserProfileUpdate, user: Dict[str, Any]):
+    sets: Dict[str, Any] = {}
+    new_token = None
+    if body.alias is not None:
+        alias = _clean_alias(body.alias)
+        if alias.lower() != user.get("alias_lower"):
+            if await db.users.find_one({"alias_lower": alias.lower(), "_id": {"$ne": user["_id"]}}):
+                raise HTTPException(status_code=409, detail="Ese alias ya está en uso. Prueba con otro.")
+        sets["alias"], sets["alias_lower"] = alias, alias.lower()
+    if body.avatar is not None:
+        sets["avatar"] = _clean_avatar(body.avatar)
+    if body.prefs is not None:
+        sets["prefs"] = {**(user.get("prefs") or {}), **_clean_prefs(body.prefs)}
+    if body.new_password:
+        if not _check_hash(str(body.current_password or "")[:USER_MAX_PASSWORD_BYTES], user.get("password_hash")):
+            raise HTTPException(status_code=403, detail="La contraseña actual no es correcta.")
+        sets["password_hash"] = _hash_password(_clean_password(body.new_password))
+        sets["token_version"] = int(user.get("token_version", 0)) + 1  # cierra las demás sesiones
+        new_token = _issue_user_token(user["_id"], sets["token_version"])
+    if sets:
+        sets["updated_at"] = datetime.utcnow()
+        try:
+            await db.users.update_one({"_id": user["_id"]}, {"$set": sets})
+        except Exception:
+            raise HTTPException(status_code=409, detail="Ese alias ya está en uso. Prueba con otro.")
+        user = await db.users.find_one({"_id": user["_id"]}) or user
+    out: Dict[str, Any] = {"user": _public_user(user)}
+    if new_token:
+        out["token"] = new_token
+    return out
+
+
+async def _user_progress(body: UserProgressRequest, user: Dict[str, Any]):
+    merged = _merge_progress(user.get("progress"), body.model_dump())
+    if merged != _clean_progress(user.get("progress")):
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"progress": merged, "updated_at": datetime.utcnow()}})
+    return {"progress": merged}
+
+
+_DUMMY_HASH = None
+try:
+    _DUMMY_HASH = _hash_password("capibaraml-dummy-password")
+except Exception:  # pragma: no cover
+    _DUMMY_HASH = None
+
+
+for _prefix in ("", "/api"):
+    @api_router.post(f"{_prefix}/users/register")
+    async def user_register(body: UserRegisterRequest, request: Request):
+        return await _user_register(body, request)
+
+    @api_router.post(f"{_prefix}/users/login")
+    async def user_login(body: UserLoginRequest, request: Request):
+        return await _user_login(body, request)
+
+    @api_router.get(f"{_prefix}/users/me")
+    async def user_me(user: Dict[str, Any] = Depends(require_user)):
+        return await _user_me(user)
+
+    @api_router.put(f"{_prefix}/users/me")
+    async def user_update(body: UserProfileUpdate, user: Dict[str, Any] = Depends(require_user)):
+        return await _user_update(body, user)
+
+    @api_router.post(f"{_prefix}/users/progress")
+    async def user_progress(body: UserProgressRequest, user: Dict[str, Any] = Depends(require_user)):
+        return await _user_progress(body, user)
 
 
 app.include_router(api_router)

@@ -90,7 +90,8 @@ export function buildShareMessage(type, item = {}, extra = {}) {
   } else if (type === 'video') {
     text = `📺 Mira este producto probado en CapiBaraML${title ? `: "${title}"` : ''}.\nÁbrelo aquí 👉 ${url}`;
   } else if (type === 'game') {
-    text = `🎮 ¡Hice ${extra.score} puntos en ${extra.gameTitle || 'CapiBaraML Games'}!${extra.detail || ''} 🏆 ¿Puedes superarme? Acepta el reto 👉 ${url}`;
+    const who = extra.alias ? `${extra.alias} hizo` : 'Hice';
+    text = `🎮 ¡${who} ${extra.score} puntos en ${extra.gameTitle || 'CapiBaraML Games'}!${extra.detail || ''} 🏆 ¿Puedes superarme? Acepta el reto 👉 ${url}`;
   } else {
     text = `Mira esto en CapiBaraML 👉 ${url}`;
   }
