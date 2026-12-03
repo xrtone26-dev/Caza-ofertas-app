@@ -248,7 +248,7 @@ def _normalize_links_in(data: Dict[str, Any]) -> Dict[str, Any]:
 # Campos que nunca deben salir en respuestas públicas (claves, contactos, notas internas, métricas, datos de panel).
 _PRIVATE_KEY_RE = re.compile(
     r"(token|secret|passw|api_?key|authoriz|e?mail|correo|phone|telefono|notes?$|^nota|internal|interno|admin|"
-    r"colaborador|collaborator|owner|created_by|updated_by|user_?id|metric|clicks|views|impressions|stats)",
+    r"purge|last_synced|colaborador|collaborator|owner|created_by|updated_by|user_?id|metric|clicks|views|impressions|stats)",
     re.IGNORECASE,
 )
 
@@ -394,7 +394,11 @@ admin_only = [Depends(require_admin)]
 @app.on_event("startup")
 async def setup_database_indexes():
     try:
-        await db.products.create_index("created_at", expireAfterSeconds=2592000)
+        life = await db.config.find_one({"_id": "lifecycle"}) or {}
+        if life.get("migrated_at"):
+            await _ensure_purge_indexes()  # ciclo de 7 días ya activado (purge_at)
+        else:
+            await db.products.create_index("created_at", expireAfterSeconds=2592000)  # comportamiento anterior (30 días)
     except Exception as e:
         print(f"Error creando índice TTL: {e}")
 
@@ -437,14 +441,14 @@ async def set_maintenance(payload: MaintenanceRequest):
 @api_router.get("/products")
 async def get_products(response: Response):
     thirty_days_ago = datetime.utcnow() - timedelta(days=30)
-    cursor = db.products.find({
+    cursor = db.products.find({"$and": [{
         "$or": [
             {"active": True},
             {"active": {"$exists": False}},
             {"created_at": {"$gte": thirty_days_ago}},
             {"created_at": {"$exists": False}}
         ]
-    })
+    }, _not_purged_clause()]})
     products = [serialize_public_product(doc) async for doc in cursor]
     response.headers["Cache-Control"] = PUBLIC_CACHE_CONTROL
     return products
@@ -460,6 +464,9 @@ async def get_offers(response: Response, type: Optional[str] = None):
     offers = []
     now = datetime.utcnow()
     async for doc in cursor:
+        purge_at = doc.get("purge_at")
+        if isinstance(purge_at, datetime) and purge_at.replace(tzinfo=None) <= now:
+            continue
         expires_at = doc.get("expires_at")
         if expires_at:
             if isinstance(expires_at, str):
@@ -489,6 +496,9 @@ _BANK_NAMES = {
 
 def _offer_is_current(doc: Dict[str, Any], now: datetime) -> bool:
     if doc.get("active") is False:
+        return False
+    purge_at = doc.get("purge_at")
+    if isinstance(purge_at, datetime) and purge_at.replace(tzinfo=None) <= now:
         return False
     expires_at = doc.get("expires_at")
     if not expires_at:
@@ -543,14 +553,14 @@ async def ai_chat_endpoint(data: ChatRequest):
         thirty_days_ago = datetime.utcnow() - timedelta(days=30)
         db_products = [
             serialize_public_product(d)
-            async for d in db.products.find({
+            async for d in db.products.find({"$and": [{
                 "$or": [
                     {"active": True},
                     {"active": {"$exists": False}},
                     {"created_at": {"$gte": thirty_days_ago}},
                     {"created_at": {"$exists": False}},
                 ]
-            })
+            }, _not_purged_clause()]})
         ]
         db_products = [p for p in db_products if p.get("active") is not False and not p.get("is_promo_card")][:300]
         # Lo que envíe el navegador se reduce a campos públicos (nunca se confía en datos extra).
@@ -682,15 +692,19 @@ async def bot_create_product(product: ProductCreate):
     prod_dict = _normalize_links_in(product.model_dump())
     if not prod_dict.get("created_at"):
         prod_dict["created_at"] = datetime.utcnow()
+    # Cada sincronización del bot renueva el ciclo (lo que el bot sigue enviando no caduca; lo que deja de enviar, sí).
+    is_excl = prod_dict.get("is_exclusive") is True
+    _stamp_lifecycle("products", prod_dict)
 
     filter_query = {"id": prod_dict["id"]} if prod_dict.get("id") else {"nombre": prod_dict.get("nombre")}
-    await db.products.update_one(filter_query, {"$set": prod_dict}, upsert=True)
+    await db.products.update_one(filter_query, {"$set": prod_dict, **({"$unset": {"purge_at": ""}} if is_excl else {})}, upsert=True)
     return {"success": True, "message": "Producto sincronizado por el bot exitosamente"}
 
 
 @api_router.post("/api/bot/offers", dependencies=[Depends(require_bot_key)])
 async def bot_create_offer(offer: OfferCreate):
     offer_dict = _normalize_links_in(offer.model_dump())
+    _stamp_lifecycle("offers", offer_dict)
     filter_query = {"id": offer_dict["id"]} if offer_dict.get("id") else {"nombre": offer_dict.get("nombre")}
     await db.offers.update_one(filter_query, {"$set": offer_dict}, upsert=True)
     return {"success": True, "message": "Oferta sincronizada por el bot exitosamente"}
@@ -807,6 +821,7 @@ async def create_product(product: ProductCreate):
     prod_dict = _normalize_links_in(product.model_dump())
     if not prod_dict.get("created_at"):
         prod_dict["created_at"] = datetime.utcnow()
+    _stamp_lifecycle("products", prod_dict)
     await db.products.insert_one(prod_dict)
     return {"success": True, "message": "Producto creado exitosamente"}
 
@@ -820,6 +835,7 @@ async def update_product(product_id: str, product_data: ProductUpdate):
     result = await db.products.update_one(get_query_id(product_id), {"$set": update_dict})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
+    await _apply_lifecycle(db.products, "products", get_query_id(product_id), update_dict)
     return {"success": True, "message": "Producto actualizado"}
 
 
@@ -901,7 +917,9 @@ async def get_admin_offers():
 
 @api_router.post("/admin/offers", dependencies=admin_only)
 async def create_offer(offer: OfferCreate):
-    await db.offers.insert_one(_normalize_links_in(offer.model_dump()))
+    offer_doc = _normalize_links_in(offer.model_dump())
+    _stamp_lifecycle("offers", offer_doc)
+    await db.offers.insert_one(offer_doc)
     return {"success": True, "message": "Oferta creada exitosamente"}
 
 
@@ -914,6 +932,7 @@ async def update_offer(offer_id: str, offer_data: OfferUpdate):
     result = await db.offers.update_one(get_query_id(offer_id), {"$set": update_dict})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Oferta no encontrada")
+    await _apply_lifecycle(db.offers, "offers", get_query_id(offer_id), update_dict)
     return {"success": True, "message": "Oferta actualizada"}
 
 
@@ -1797,6 +1816,290 @@ for _prefix in ("", "/api"):
         if res.deleted_count == 0:
             raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
         return {"success": True}
+
+
+# ==========================================================================
+# CICLO DE 7 DÍAS (purge_at) + CONTENIDO DE COLABORADORES
+# ==========================================================================
+# Reglas (documentadas en docs/CICLO_7_DIAS.md):
+#  * purge_at = fecha en que el documento se borra solo (índice TTL con expireAfterSeconds=0). Sin purge_at => nunca se borra.
+#  * RENOVACIÓN: purge_at = ahora + PRODUCT_LIFETIME_DAYS cada vez que (a) el bot sincroniza el producto/oferta, (b) se crea,
+#    (c) se edita un campo que afecta el precio/enlace/cupón, o (d) el dueño pulsa "Confirmar vigente" (/renew).
+#    Editar solo título, imagen, etc. NO renueva. Así lo vigente que el bot sigue enviando nunca se borra a mitad de ciclo y un
+#    precio que nadie confirmó desaparece como máximo 7 días después de la última confirmación.
+#  * Terminales exclusivas (is_exclusive=True): exentas (sin purge_at). Si se marca/desmarca exclusiva, se quita/pone purge_at.
+#  * Ofertas: solo las de type="oferta" tienen ciclo; cupones y cupones bancarios (con su propio expires_at) no se tocan.
+#  * Migración: manual y con respaldo (/admin/lifecycle/migrate). Hasta ejecutarla, sigue el índice anterior de 30 días.
+PRODUCT_LIFETIME_DAYS = int(os.getenv("PRODUCT_LIFETIME_DAYS", "7"))
+LIFECYCLE_GRACE_HOURS = 24
+COLLAB_MAX_ITEMS = int(os.getenv("COLLAB_MAX_ITEMS", "50"))
+COLLAB_ALLOWED_LINK_HOSTS = tuple(h.strip().lower() for h in os.getenv(
+    "COLLAB_ALLOWED_LINK_HOSTS", "mercadolibre.com.mx,mercadolibre.com,mercadopago.com.mx,meli.la").split(",") if h.strip())
+LIFECYCLE_PRICE_FIELDS = {
+    "original_price", "discount_price", "precio", "discount_percentage", "descuento", "coupon", "affiliate_link", "link",
+    "installments_text", "msi_text", "expires_at", "code",
+}
+COLLAB_PRODUCT_KEYS = {
+    "nombre", "original_price", "discount_price", "precio", "discount_percentage", "descuento", "coupon", "affiliate_link",
+    "link", "image_url", "active", "installments_text", "features", "specs", "msi_text", "shipping_text",
+}
+COLLAB_OFFER_KEYS = {"nombre", "title", "description", "descuento", "precio", "link", "active", "expires_at"}
+
+
+def _purge_deadline(now: Optional[datetime] = None) -> datetime:
+    return (now or datetime.utcnow()) + timedelta(days=PRODUCT_LIFETIME_DAYS)
+
+
+def _not_purged_clause(now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Filtro público: oculta lo que ya venció aunque el TTL de Mongo (corre cada ~60 s) aún no lo haya borrado."""
+    return {"$or": [{"purge_at": {"$exists": False}}, {"purge_at": None}, {"purge_at": {"$gt": now or datetime.utcnow()}}]}
+
+
+def _has_lifecycle(collection_name: str, doc: Dict[str, Any]) -> bool:
+    if doc.get("is_exclusive") is True:
+        return False
+    return collection_name == "products" or str(doc.get("type") or "oferta") == "oferta"
+
+
+def _stamp_lifecycle(collection_name: str, doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Al crear / sincronizar: pone o quita purge_at según las reglas."""
+    if _has_lifecycle(collection_name, doc):
+        now = datetime.utcnow()
+        doc["purge_at"] = _purge_deadline(now)
+        doc["last_synced_at"] = now
+    else:
+        doc.pop("purge_at", None)
+    return doc
+
+
+async def _apply_lifecycle(col, collection_name: str, query: Dict[str, Any], changed: Dict[str, Any], force_renew: bool = False):
+    """Después de editar: aplica exención/renovación sin tocar nada más del documento."""
+    if changed.get("is_exclusive") is True:
+        await col.update_one(query, {"$unset": {"purge_at": ""}})
+        return
+    if force_renew or (LIFECYCLE_PRICE_FIELDS & set(changed.keys())) or changed.get("is_exclusive") is False:
+        guard: Dict[str, Any] = {"is_exclusive": {"$ne": True}}
+        if collection_name == "offers":
+            guard["type"] = "oferta"
+        now = datetime.utcnow()
+        await col.update_one({"$and": [query, guard]}, {"$set": {"purge_at": _purge_deadline(now), "last_synced_at": now}})
+
+
+def _check_collab_links(data: Dict[str, Any]) -> None:
+    for key in ("affiliate_link", "link"):
+        val = data.get(key)
+        if not val:
+            continue
+        try:
+            parts = urlsplit(str(val))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Enlace inválido.")
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https" or not any(host == h or host.endswith("." + h) for h in COLLAB_ALLOWED_LINK_HOSTS):
+            raise HTTPException(status_code=422, detail="El enlace debe ser https y de Mercado Libre / afiliados (mercadolibre.com.mx, meli.la).")
+    img = data.get("image_url")
+    if img and not str(img).lower().startswith("https://"):
+        raise HTTPException(status_code=422, detail="La imagen debe ser un enlace https.")
+
+
+def _collab_payload(model: BaseModel, allowed: set, require_unset: bool) -> Dict[str, Any]:
+    data = model.model_dump(exclude_unset=require_unset)
+    out = {k: v for k, v in data.items() if k in allowed and v is not None}
+    return _normalize_links_in(out)
+
+
+def _collab_owner_fields(collab: Dict[str, Any]) -> Dict[str, Any]:
+    return {"owner_type": "collab", "owner_id": collab["_id"], "owner_tag": collab.get("tracking_tag"),
+            "owner_name": collab.get("display_name"), "author_name": collab.get("display_name")}
+
+
+async def _collab_create(col_name: str, model: BaseModel, collab: Dict[str, Any]):
+    col = db.products if col_name == "products" else db.offers
+    if await col.count_documents({"owner_id": collab["_id"]}) >= COLLAB_MAX_ITEMS:
+        raise HTTPException(status_code=403, detail=f"Llegaste al límite de {COLLAB_MAX_ITEMS} publicaciones. Elimina alguna para subir otra.")
+    allowed = COLLAB_PRODUCT_KEYS if col_name == "products" else COLLAB_OFFER_KEYS
+    data = _collab_payload(model, allowed, require_unset=False)
+    if col_name == "products" and not (data.get("nombre") or "").strip():
+        raise HTTPException(status_code=422, detail="El nombre del producto es obligatorio.")
+    if col_name == "offers" and not (data.get("nombre") or data.get("title") or "").strip():
+        raise HTTPException(status_code=422, detail="El título de la oferta es obligatorio.")
+    _check_collab_links(data)
+    now = datetime.utcnow()
+    doc = {**data, **_collab_owner_fields(collab), "id": "c_" + _uuid.uuid4().hex[:14], "created_at": now,
+           "is_exclusive": False, "active": data.get("active", True)}
+    if col_name == "offers":
+        doc["type"] = "oferta"
+        exp = doc.get("expires_at")
+        cap = _purge_deadline(now)
+        if isinstance(exp, datetime) and exp.replace(tzinfo=None) > cap:
+            doc["expires_at"] = cap
+    _stamp_lifecycle(col_name, doc)
+    await col.insert_one(doc)
+    return {"success": True, "id": doc["id"], "purge_at": doc["purge_at"].isoformat() + "Z"}
+
+
+def _own_query(item_id: str, collab: Dict[str, Any]) -> Dict[str, Any]:
+    # Siempre incluye al dueño: es imposible tocar lo del admin o de otros colaboradores.
+    return {"$and": [get_query_id(item_id), {"owner_id": collab["_id"]}]}
+
+
+async def _collab_update(col_name: str, item_id: str, model: BaseModel, collab: Dict[str, Any]):
+    col = db.products if col_name == "products" else db.offers
+    allowed = COLLAB_PRODUCT_KEYS if col_name == "products" else COLLAB_OFFER_KEYS
+    data = _collab_payload(model, allowed, require_unset=True)
+    if not data:
+        raise HTTPException(status_code=400, detail="No hay datos para actualizar.")
+    _check_collab_links(data)
+    if col_name == "offers" and isinstance(data.get("expires_at"), datetime):
+        data["expires_at"] = min(data["expires_at"].replace(tzinfo=None), _purge_deadline())
+    q = _own_query(item_id, collab)
+    res = await col.update_one(q, {"$set": {**data, "updated_at": datetime.utcnow()}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="No encontrado (solo puedes editar tus propias publicaciones).")
+    await _apply_lifecycle(col, col_name, q, data)
+    return {"success": True}
+
+
+async def _collab_delete(col_name: str, item_id: str, collab: Dict[str, Any]):
+    col = db.products if col_name == "products" else db.offers
+    res = await col.delete_one(_own_query(item_id, collab))
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="No encontrado (solo puedes eliminar tus propias publicaciones).")
+    return {"success": True}
+
+
+async def _collab_renew(col_name: str, item_id: str, collab: Dict[str, Any]):
+    col = db.products if col_name == "products" else db.offers
+    q = _own_query(item_id, collab)
+    if not await col.find_one(q):
+        raise HTTPException(status_code=404, detail="No encontrado.")
+    await _apply_lifecycle(col, col_name, q, {}, force_renew=True)
+    return {"success": True, "purge_at": _purge_deadline().isoformat() + "Z"}
+
+
+async def _collab_list(col_name: str, collab: Dict[str, Any]):
+    col = db.products if col_name == "products" else db.offers
+    docs = [d async for d in col.find({"owner_id": collab["_id"]})]
+    for d in docs:
+        d["_id"] = str(d["_id"])
+        for k in ("purge_at", "created_at", "last_synced_at", "expires_at"):
+            if isinstance(d.get(k), datetime):
+                d[k] = d[k].isoformat() + "Z"
+        d.pop("owner_id", None)
+    return {"items": docs, "limit": COLLAB_MAX_ITEMS, "lifetime_days": PRODUCT_LIFETIME_DAYS}
+
+
+# ---- Migración con respaldo y 24 h de gracia (manual, solo admin) ----
+async def _lifecycle_status():
+    now = datetime.utcnow()
+    cfg = await db.config.find_one({"_id": "lifecycle"}) or {}
+    total = await db.products.count_documents({})
+    exclusive = await db.products.count_documents({"is_exclusive": True})
+    with_purge = await db.products.count_documents({"purge_at": {"$exists": True}})
+    offers_oferta = await db.offers.count_documents({"type": "oferta"})
+    older = await db.products.count_documents({"is_exclusive": {"$ne": True}, "created_at": {"$lt": now - timedelta(days=PRODUCT_LIFETIME_DAYS)}})
+    return {"migrated": bool(cfg.get("migrated_at")), "migrated_at": cfg.get("migrated_at"), "lifetime_days": PRODUCT_LIFETIME_DAYS,
+            "grace_hours": LIFECYCLE_GRACE_HOURS, "products_total": total, "products_exclusive_exempt": exclusive,
+            "products_with_purge_at": with_purge, "offers_type_oferta": offers_oferta,
+            "products_older_than_cycle": older, "backups": cfg.get("backups", [])}
+
+
+async def _lifecycle_migrate(confirm: bool):
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Envía {\"confirm\": true} para ejecutar la migración (crea respaldo primero).")
+    cfg = await db.config.find_one({"_id": "lifecycle"}) or {}
+    if cfg.get("migrated_at"):
+        raise HTTPException(status_code=409, detail="La migración ya se ejecutó.")
+    now = datetime.utcnow()
+    stamp = now.strftime("%Y%m%d_%H%M%S")
+    backups = []
+    for name in ("products", "offers"):
+        src, dst_name = getattr(db, name), f"{name}_backup_{stamp}"
+        dst = getattr(db, dst_name)
+        count, batch = 0, []
+        async for doc in src.find({}):
+            batch.append(doc)
+            if len(batch) >= 500:
+                await dst.insert_many(batch); count += len(batch); batch = []
+        if batch:
+            await dst.insert_many(batch); count += len(batch)
+        if count != await src.count_documents({}):
+            raise HTTPException(status_code=500, detail=f"El respaldo de {name} no coincide; migración cancelada, no se cambió nada.")
+        backups.append({"collection": dst_name, "documents": count})
+    grace = now + timedelta(hours=LIFECYCLE_GRACE_HOURS)
+    life_ms = PRODUCT_LIFETIME_DAYS * 24 * 3600 * 1000
+    stage = [{"$set": {"purge_at": {"$max": [{"$add": [{"$ifNull": ["$created_at", now]}, life_ms]}, grace]}, "last_synced_at": now}}]
+    await db.products.update_many({"is_exclusive": {"$ne": True}, "purge_at": {"$exists": False}}, stage)
+    await db.offers.update_many({"type": "oferta", "is_exclusive": {"$ne": True}, "purge_at": {"$exists": False}}, stage)
+    try:
+        await db.products.drop_index("created_at_1")  # el TTL anterior de 30 días ya no aplica
+    except Exception as e:
+        print(f"drop_index created_at_1: {e}")
+    await _ensure_purge_indexes()
+    await db.config.update_one({"_id": "lifecycle"}, {"$set": {"migrated_at": now, "backups": backups}}, upsert=True)
+    return {"success": True, "backups": backups, "grace_until": grace.isoformat() + "Z"}
+
+
+async def _ensure_purge_indexes():
+    for col in (db.products, db.offers):
+        try:
+            await col.create_index("purge_at", expireAfterSeconds=0)
+        except Exception as e:
+            print(f"Error creando índice TTL purge_at: {e}")
+
+
+class LifecycleMigrateRequest(BaseModel):
+    confirm: bool = False
+
+
+for _prefix in ("", "/api"):
+    @api_router.get(f"{_prefix}/collab/products")
+    async def collab_products_list(collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_list("products", collab)
+
+    @api_router.post(f"{_prefix}/collab/products")
+    async def collab_products_create(product: ProductCreate, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_create("products", product, collab)
+
+    @api_router.patch(f"{_prefix}/collab/products/{{item_id}}")
+    async def collab_products_update(item_id: str, product: ProductUpdate, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_update("products", item_id, product, collab)
+
+    @api_router.delete(f"{_prefix}/collab/products/{{item_id}}")
+    async def collab_products_delete(item_id: str, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_delete("products", item_id, collab)
+
+    @api_router.post(f"{_prefix}/collab/products/{{item_id}}/renew")
+    async def collab_products_renew(item_id: str, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_renew("products", item_id, collab)
+
+    @api_router.get(f"{_prefix}/collab/offers")
+    async def collab_offers_list(collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_list("offers", collab)
+
+    @api_router.post(f"{_prefix}/collab/offers")
+    async def collab_offers_create(offer: OfferCreate, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_create("offers", offer, collab)
+
+    @api_router.patch(f"{_prefix}/collab/offers/{{item_id}}")
+    async def collab_offers_update(item_id: str, offer: OfferUpdate, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_update("offers", item_id, offer, collab)
+
+    @api_router.delete(f"{_prefix}/collab/offers/{{item_id}}")
+    async def collab_offers_delete(item_id: str, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_delete("offers", item_id, collab)
+
+    @api_router.post(f"{_prefix}/collab/offers/{{item_id}}/renew")
+    async def collab_offers_renew(item_id: str, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_renew("offers", item_id, collab)
+
+    @api_router.get(f"{_prefix}/admin/lifecycle/status", dependencies=admin_only)
+    async def admin_lifecycle_status():
+        return await _lifecycle_status()
+
+    @api_router.post(f"{_prefix}/admin/lifecycle/migrate", dependencies=admin_only)
+    async def admin_lifecycle_migrate(body: LifecycleMigrateRequest):
+        return await _lifecycle_migrate(body.confirm)
 
 
 app.include_router(api_router)
