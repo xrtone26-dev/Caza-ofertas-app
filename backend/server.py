@@ -1557,4 +1557,246 @@ for _prefix in ("", "/api"):
         return await _user_progress(body, user)
 
 
+# ==========================================================================
+# COLABORADORES (cuentas administradas SOLO por el admin; no hay registro público)
+# ==========================================================================
+# - Colección `collaborators`: _id (uuid), username (minúsculas, único), display_name, tracking_tag (única, 1 por colaborador),
+#   password_hash (bcrypt), active, token_version, created_at, updated_at, last_login.
+# - Token propio: JWT con COLLAB_TOKEN_SECRET y claim typ="collab". NO sirve en require_admin ni require_user (y viceversa).
+# - Cada petición revisa en BD que el colaborador siga activo y con la misma token_version: desactivarlo o resetear su
+#   contraseña cierra sus sesiones al instante.
+# - Nunca se devuelve password_hash. La contraseña inicial/temporal solo se muestra UNA vez al admin.
+COLLAB_TOKEN_SECRET = os.getenv("COLLAB_TOKEN_SECRET") or hmac.new(
+    ADMIN_TOKEN_SECRET.encode("utf-8"), b"capibaraml-collab-token-v1", _hashlib.sha256
+).hexdigest()
+COLLAB_TOKEN_TTL_SECONDS = int(os.getenv("COLLAB_TOKEN_TTL_SECONDS", str(12 * 60 * 60)))
+if not os.getenv("COLLAB_TOKEN_SECRET"):
+    print("⚠️ COLLAB_TOKEN_SECRET no está configurado: se deriva de ADMIN_TOKEN_SECRET.")
+COLLAB_MIN_PASSWORD = 10
+COLLAB_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,23}$")
+COLLAB_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$")
+_collab_indexes_ready = False
+
+
+class CollaboratorCreate(BaseModel):
+    username: str
+    display_name: str
+    tracking_tag: str
+    password: Optional[str] = None  # si se omite, se genera una segura y se devuelve una sola vez
+
+
+class CollaboratorUpdate(BaseModel):
+    display_name: Optional[str] = None
+    tracking_tag: Optional[str] = None
+    active: Optional[bool] = None
+    password: Optional[str] = None
+    reset_password: Optional[bool] = None  # genera una contraseña nueva y la devuelve una sola vez
+
+
+class CollabLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class CollabChangePassword(BaseModel):
+    current_password: str
+    new_password: str
+
+
+def _clean_collab_username(raw: Any) -> str:
+    u = str(raw or "").strip().lower()
+    if not COLLAB_USERNAME_RE.match(u):
+        raise HTTPException(status_code=422, detail="Usuario inválido: 3 a 24 caracteres (minúsculas, números, punto, guion o guion bajo).")
+    return u
+
+
+def _clean_collab_tag(raw: Any) -> str:
+    t = str(raw or "").strip()
+    if not COLLAB_TAG_RE.match(t):
+        raise HTTPException(status_code=422, detail="Etiqueta de seguimiento inválida: 2 a 40 caracteres (letras, números, guion o guion bajo).")
+    return t
+
+
+def _clean_collab_name(raw: Any) -> str:
+    n = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if not 2 <= len(n) <= 40:
+        raise HTTPException(status_code=422, detail="El nombre visible debe tener de 2 a 40 caracteres.")
+    return n
+
+
+def _clean_collab_password(raw: Any) -> str:
+    pw = str(raw or "")
+    if len(pw) < COLLAB_MIN_PASSWORD:
+        raise HTTPException(status_code=422, detail=f"La contraseña debe tener al menos {COLLAB_MIN_PASSWORD} caracteres.")
+    if len(pw.encode("utf-8")) > USER_MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=422, detail="La contraseña es demasiado larga (máximo 72 bytes).")
+    return pw
+
+
+def _generate_collab_password() -> str:
+    return secrets.token_urlsafe(12)  # 16 caracteres, ~96 bits
+
+
+def _admin_view_collab(doc: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": doc["_id"], "username": doc.get("username"), "display_name": doc.get("display_name"),
+        "tracking_tag": doc.get("tracking_tag"), "active": bool(doc.get("active", True)),
+        "created_at": doc["created_at"].isoformat() + "Z" if isinstance(doc.get("created_at"), datetime) else None,
+        "last_login": doc["last_login"].isoformat() + "Z" if isinstance(doc.get("last_login"), datetime) else None,
+    }
+
+
+def _self_view_collab(doc: Dict[str, Any]) -> Dict[str, Any]:
+    return {"id": doc["_id"], "username": doc.get("username"), "display_name": doc.get("display_name"), "tracking_tag": doc.get("tracking_tag")}
+
+
+def _issue_collab_token(collab_id: str, tv: int = 0) -> str:
+    now = int(time.time())
+    return jwt.encode({"sub": collab_id, "typ": "collab", "tv": int(tv), "iat": now, "exp": now + COLLAB_TOKEN_TTL_SECONDS},
+                      COLLAB_TOKEN_SECRET, algorithm="HS256")
+
+
+async def _ensure_collab_indexes():
+    global _collab_indexes_ready
+    if _collab_indexes_ready:
+        return
+    try:
+        await db.collaborators.create_index("username", unique=True)
+        await db.collaborators.create_index("tracking_tag_lower", unique=True)
+        _collab_indexes_ready = True
+    except Exception as e:
+        print(f"Error creando índices de collaborators: {e}")
+
+
+async def require_collab(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Inicia sesión para continuar.")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = jwt.decode(token, COLLAB_TOKEN_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Tu sesión expiró. Inicia sesión de nuevo.")
+    if payload.get("typ") != "collab" or not payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Tu sesión expiró. Inicia sesión de nuevo.")
+    doc = await db.collaborators.find_one({"_id": payload["sub"]})
+    if not doc or not doc.get("active", True) or int(payload.get("tv", 0)) != int(doc.get("token_version", 0)):
+        raise HTTPException(status_code=401, detail="Tu sesión expiró o tu cuenta está desactivada.")
+    return doc
+
+
+async def _collab_login(body: CollabLoginRequest, request: Request):
+    ip = _client_ip(request)
+    username = str(body.username or "").strip().lower()[:24]
+    keys = [f"collab-login:{ip}", f"collab-login-user:{username}"]
+    for k in keys:
+        _check_rate_limit(k)
+    doc = await db.collaborators.find_one({"username": username}) if username else None
+    ok = _check_hash(str(body.password or "")[:USER_MAX_PASSWORD_BYTES], (doc or {}).get("password_hash") or _DUMMY_HASH)
+    if not doc or not ok or not doc.get("active", True):
+        for k in keys:
+            _register_attempt(k)
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos.")
+    for k in keys:
+        _failed_attempts.pop(k, None)
+    await db.collaborators.update_one({"_id": doc["_id"]}, {"$set": {"last_login": datetime.utcnow()}})
+    return {"token": _issue_collab_token(doc["_id"], doc.get("token_version", 0)), "collaborator": _self_view_collab(doc)}
+
+
+async def _collab_change_password(body: CollabChangePassword, collab: Dict[str, Any]):
+    if not _check_hash(str(body.current_password or "")[:USER_MAX_PASSWORD_BYTES], collab.get("password_hash")):
+        raise HTTPException(status_code=403, detail="La contraseña actual no es correcta.")
+    new_hash = _hash_password(_clean_collab_password(body.new_password))
+    tv = int(collab.get("token_version", 0)) + 1  # cierra las demás sesiones
+    await db.collaborators.update_one({"_id": collab["_id"]}, {"$set": {"password_hash": new_hash, "token_version": tv, "updated_at": datetime.utcnow()}})
+    return {"success": True, "token": _issue_collab_token(collab["_id"], tv)}
+
+
+async def _admin_collab_create(body: CollaboratorCreate):
+    await _ensure_collab_indexes()
+    username, name, tag = _clean_collab_username(body.username), _clean_collab_name(body.display_name), _clean_collab_tag(body.tracking_tag)
+    generated = not body.password
+    password = _generate_collab_password() if generated else _clean_collab_password(body.password)
+    if await db.collaborators.find_one({"username": username}):
+        raise HTTPException(status_code=409, detail="Ese usuario ya existe.")
+    if await db.collaborators.find_one({"tracking_tag_lower": tag.lower()}):
+        raise HTTPException(status_code=409, detail="Esa etiqueta de seguimiento ya está asignada a otro colaborador.")
+    now = datetime.utcnow()
+    doc = {"_id": str(_uuid.uuid4()), "username": username, "display_name": name, "tracking_tag": tag, "tracking_tag_lower": tag.lower(),
+           "password_hash": _hash_password(password), "active": True, "token_version": 0, "created_at": now, "updated_at": now, "last_login": None}
+    try:
+        await db.collaborators.insert_one(doc)
+    except Exception:
+        raise HTTPException(status_code=409, detail="Ese usuario o etiqueta ya existen.")
+    out = {"collaborator": _admin_view_collab(doc)}
+    if generated:
+        out["generated_password"] = password  # se muestra una sola vez
+    return out
+
+
+async def _admin_collab_update(collab_id: str, body: CollaboratorUpdate):
+    doc = await db.collaborators.find_one({"_id": collab_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+    sets: Dict[str, Any] = {}
+    out_pw = None
+    if body.display_name is not None:
+        sets["display_name"] = _clean_collab_name(body.display_name)
+    if body.tracking_tag is not None:
+        tag = _clean_collab_tag(body.tracking_tag)
+        if tag.lower() != doc.get("tracking_tag_lower") and await db.collaborators.find_one({"tracking_tag_lower": tag.lower(), "_id": {"$ne": collab_id}}):
+            raise HTTPException(status_code=409, detail="Esa etiqueta de seguimiento ya está asignada a otro colaborador.")
+        sets["tracking_tag"], sets["tracking_tag_lower"] = tag, tag.lower()
+    if body.active is not None:
+        sets["active"] = bool(body.active)
+    if body.password or body.reset_password:
+        out_pw = _generate_collab_password() if (body.reset_password and not body.password) else _clean_collab_password(body.password)
+        sets["password_hash"] = _hash_password(out_pw)
+    if sets.get("password_hash") or sets.get("active") is False:
+        sets["token_version"] = int(doc.get("token_version", 0)) + 1  # cierra sus sesiones abiertas
+    if not sets:
+        raise HTTPException(status_code=400, detail="No hay datos para actualizar.")
+    sets["updated_at"] = datetime.utcnow()
+    try:
+        await db.collaborators.update_one({"_id": collab_id}, {"$set": sets})
+    except Exception:
+        raise HTTPException(status_code=409, detail="Esa etiqueta de seguimiento ya está asignada a otro colaborador.")
+    out = {"collaborator": _admin_view_collab(await db.collaborators.find_one({"_id": collab_id}) or doc)}
+    if out_pw and (body.reset_password and not body.password):
+        out["generated_password"] = out_pw
+    return out
+
+
+for _prefix in ("", "/api"):
+    @api_router.post(f"{_prefix}/collab/login")
+    async def collab_login(body: CollabLoginRequest, request: Request):
+        return await _collab_login(body, request)
+
+    @api_router.get(f"{_prefix}/collab/me")
+    async def collab_me(collab: Dict[str, Any] = Depends(require_collab)):
+        return {"collaborator": _self_view_collab(collab)}
+
+    @api_router.post(f"{_prefix}/collab/change-password")
+    async def collab_change_password(body: CollabChangePassword, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_change_password(body, collab)
+
+    @api_router.get(f"{_prefix}/admin/collaborators", dependencies=admin_only)
+    async def admin_collab_list():
+        return {"collaborators": [_admin_view_collab(d) async for d in db.collaborators.find({})]}
+
+    @api_router.post(f"{_prefix}/admin/collaborators", dependencies=admin_only)
+    async def admin_collab_create(body: CollaboratorCreate):
+        return await _admin_collab_create(body)
+
+    @api_router.patch(f"{_prefix}/admin/collaborators/{{collab_id}}", dependencies=admin_only)
+    async def admin_collab_update(collab_id: str, body: CollaboratorUpdate):
+        return await _admin_collab_update(collab_id, body)
+
+    @api_router.delete(f"{_prefix}/admin/collaborators/{{collab_id}}", dependencies=admin_only)
+    async def admin_collab_delete(collab_id: str):
+        res = await db.collaborators.delete_one({"_id": collab_id})
+        if res.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+        return {"success": True}
+
+
 app.include_router(api_router)
