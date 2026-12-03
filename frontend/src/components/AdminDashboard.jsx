@@ -1,8 +1,9 @@
 import React, { useState, useRef, useMemo } from 'react';
-import { X, Plus, Edit2, Trash2, Video, Copy, ShoppingCart, Image as ImageIcon, Star, Lock, Sparkles, CreditCard, BarChart3 } from 'lucide-react';
+import { X, Plus, Edit2, Trash2, Video, Copy, ShoppingCart, Image as ImageIcon, Star, Lock, Sparkles, CreditCard, BarChart3, Users } from 'lucide-react';
 import axios from 'axios';
 import CouponsAdminBank from './CouponsAdminBank';
 import MetricsPanel from './MetricsPanel';
+import CollaboratorsAdmin from './CollaboratorsAdmin';
 
 export const decodeCoupon = (offer) => {
   let expires_at = offer.expires_at;
@@ -709,6 +710,17 @@ export default function AdminDashboard({
                 <BarChart3 size={18} /> Métricas
               </button>
               <button
+                onClick={() => setAdminSection('collabs')}
+                data-testid="admin-tab-collabs"
+                className={`px-4 py-2 rounded-lg font-bold flex items-center gap-1.5 ${
+                  adminSection === 'collabs'
+                    ? 'bg-indigo-600 text-white shadow-lg'
+                    : 'bg-gray-200 text-gray-700'
+                }`}
+              >
+                <Users size={18} /> Colaboradores
+              </button>
+              <button
                 onClick={() => setAdminSection('security')}
                 className={`px-4 py-2 rounded-lg font-bold flex items-center gap-1.5 ${
                   adminSection === 'security'
@@ -721,6 +733,7 @@ export default function AdminDashboard({
             </div>
 
             {adminSection === 'metrics' && <MetricsPanel http={adminHttp} />}
+            {adminSection === 'collabs' && <CollaboratorsAdmin http={adminHttp} />}
 
             {adminSection === 'security' && (
               <div className="bg-gray-50 border-2 border-gray-300 rounded-xl p-6">
