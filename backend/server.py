@@ -2146,6 +2146,26 @@ def _youtube_id(url: Any) -> Optional[str]:
     return vid if vid and _YT_ID_RE.match(vid) else None
 
 
+def _clean_video_url(raw: Any) -> str:
+    """Acepta cualquier enlace https de video. YouTube se normaliza (se reproduce dentro del sitio)."""
+    url = str(raw or "").strip()
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        has_creds = bool(parts.username or parts.password)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Escribe un enlace de video válido que empiece con https://")
+    if (not url or len(url) > 500 or parts.scheme != "https" or "." not in host or has_creds
+            or any(c.isspace() or ord(c) < 32 for c in url)):
+        raise HTTPException(status_code=422, detail="Escribe un enlace de video válido que empiece con https://")
+    yid = _youtube_id(url)
+    if yid:
+        return f"https://www.youtube.com/watch?v={yid}"
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"):
+        raise HTTPException(status_code=422, detail="El enlace de YouTube no es válido (falta el identificador del video).")
+    return url
+
+
 def _clean_video_fields(data: Dict[str, Any], creating: bool) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     if creating or data.get("title") is not None:
@@ -2154,10 +2174,7 @@ def _clean_video_fields(data: Dict[str, Any], creating: bool) -> Dict[str, Any]:
             raise HTTPException(status_code=422, detail="El título debe tener de 2 a 100 caracteres.")
         out["title"] = title
     if creating or data.get("url") is not None:
-        yid = _youtube_id(data.get("url"))
-        if not yid:
-            raise HTTPException(status_code=422, detail="Usa un enlace https de YouTube o YouTube Shorts válido.")
-        out["url"] = f"https://www.youtube.com/watch?v={yid}"
+        out["url"] = _clean_video_url(data.get("url"))
     if data.get("buyUrl") is not None:
         buy = str(data.get("buyUrl") or "").strip()
         if buy:

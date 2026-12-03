@@ -12,8 +12,8 @@ Ruta oculta del sitio (no está enlazada desde menús; lleva `noindex` mientras 
 | Pestaña | Endpoints | Notas |
 |---|---|---|
 | Productos | `/collab/products` (GET/POST), `/{id}` (PATCH/DELETE), `/{id}/renew` | solo lo propio; ciclo de 7 días; el % de descuento se calcula al guardar |
-| Ofertas | `/collab/offers` (igual) | tipo "descuento" fijado por el servidor; sin cupones ni cupones bancarios |
-| Videos | `/collab/videos` (GET/POST/PATCH/DELETE) | YouTube/Shorts; no vencen; ocultar/mostrar/eliminar |
+| (Ofertas) | `/collab/offers` | La pestaña ya no aparece en el portal; el endpoint se conserva sin cambios |
+| Videos | `/collab/videos` (GET/POST/PATCH/DELETE) | cualquier enlace https de video (YouTube se reproduce dentro del sitio; otros sitios se abren con «Ver video»); no vencen; ocultar/mostrar/eliminar |
 | Métricas del sitio | `GET /collab/site-metrics?period=today\|7d\|30d` | solo lectura, contadores generales |
 | Mi etiqueta | `GET /collab/ml-metrics?range=day\|week\|15d\|month\|year` | la etiqueta sale del token, nunca de un parámetro |
 | Mis pagos | `GET /collab/payments`, `GET /collab/payments/{año}/{mes}/file` | comprobantes por mes: nombre del documento, monto, nota y archivo (ver PDF / descargar); solo los propios |

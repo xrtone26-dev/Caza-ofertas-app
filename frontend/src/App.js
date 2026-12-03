@@ -733,7 +733,9 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
           {videos.map((video, i) => {
             const isActive = i === safeIndex;
             const rx = userReactions[video.id];
-            const ytId = getYouTubeId(video.url);
+            const isYt = /(?:youtube\.com|youtu\.be)\//i.test(String(video.url || ''));
+            const isExternalVideo = /^https:\/\//i.test(String(video.url || '')) && !isYt;
+            const ytId = isExternalVideo ? '' : getYouTubeId(video.url);
             const poster = video.imageUrl || video.image_url || (ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : '');
             const buyImg = video.imageUrl || video.image_url;
             return (
@@ -748,7 +750,20 @@ function YoutubeReelsPlayer({ videos, setTiktokVideos, setToastMessage, setShowT
                 {/* Video (solo el activo carga el reproductor) */}
                 <div className="absolute inset-0 overflow-hidden bg-black">
                   {poster && <img src={poster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-70" loading="lazy" />}
-                  {isActive && (
+                  {isActive && isExternalVideo && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center p-6 pointer-events-none">
+                      <a
+                        href={video.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="video-external-link"
+                        className="pointer-events-auto inline-flex items-center gap-2 bg-white text-black font-black text-sm px-5 py-3 rounded-full shadow-lg"
+                      >
+                        <Play size={18} /> Ver video
+                      </a>
+                    </div>
+                  )}
+                  {isActive && !isExternalVideo && (
                     <iframe
                       ref={iframeRef}
                       src={getYouTubeEmbedUrl(video.url)}

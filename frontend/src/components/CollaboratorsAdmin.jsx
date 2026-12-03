@@ -377,7 +377,7 @@ function VideosBlock({ http }) {
             <li key={v.id} data-testid="collab-video-row" className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-bold text-gray-900 truncate">{v.title} <span className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full font-bold ${v.active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>{v.active ? 'Visible' : 'Oculto'}</span></p>
-                <p className="text-xs text-gray-600 break-all">{v.author}{v.tracking_tag ? ` · etiqueta ${v.tracking_tag}` : ''} · <a className="underline" href={v.url} target="_blank" rel="noopener noreferrer">ver en YouTube</a></p>
+                <p className="text-xs text-gray-600 break-all">{v.author}{v.tracking_tag ? ` · etiqueta ${v.tracking_tag}` : ''} · <a className="underline" href={v.url} target="_blank" rel="noopener noreferrer">abrir video</a></p>
               </div>
               <div className="flex gap-1.5">
                 <button type="button" disabled={busyId === v.id} onClick={() => toggle(v)} data-testid="collab-video-toggle" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold">{v.active ? 'Ocultar' : 'Mostrar'}</button>
