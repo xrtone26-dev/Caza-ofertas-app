@@ -1,7 +1,7 @@
 # Ciclo de 7 días (`purge_at`) y contenido de colaboradores
 
 ## Qué hace
-Cada producto y cada oferta de tipo `oferta` (tuyos y de colaboradores) lleva un campo `purge_at`.
+Cada producto y cada oferta de tipo `descuento` u `oferta` (tuyos y de colaboradores) lleva un campo `purge_at`.
 Un índice TTL de MongoDB (`expireAfterSeconds=0`) borra el documento cuando llega esa fecha.
 Además, `/products`, `/offers` y el chat **ocultan al instante** lo vencido (el TTL de Mongo corre cada ~60 s).
 

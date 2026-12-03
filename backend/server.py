@@ -1828,10 +1828,11 @@ for _prefix in ("", "/api"):
 #    Editar solo título, imagen, etc. NO renueva. Así lo vigente que el bot sigue enviando nunca se borra a mitad de ciclo y un
 #    precio que nadie confirmó desaparece como máximo 7 días después de la última confirmación.
 #  * Terminales exclusivas (is_exclusive=True): exentas (sin purge_at). Si se marca/desmarca exclusiva, se quita/pone purge_at.
-#  * Ofertas: solo las de type="oferta" tienen ciclo; cupones y cupones bancarios (con su propio expires_at) no se tocan.
+#  * Ofertas: solo las de type="descuento" (las que muestra el sitio) o "oferta" (las del bot) tienen ciclo; cupones y cupones bancarios (con su propio expires_at) no se tocan.
 #  * Migración: manual y con respaldo (/admin/lifecycle/migrate). Hasta ejecutarla, sigue el índice anterior de 30 días.
 PRODUCT_LIFETIME_DAYS = int(os.getenv("PRODUCT_LIFETIME_DAYS", "7"))
 LIFECYCLE_GRACE_HOURS = 24
+LIFECYCLE_OFFER_TYPES = ("descuento", "oferta")  # el sitio público lista type=descuento; el bot envía type=oferta por defecto
 COLLAB_MAX_ITEMS = int(os.getenv("COLLAB_MAX_ITEMS", "50"))
 COLLAB_ALLOWED_LINK_HOSTS = tuple(h.strip().lower() for h in os.getenv(
     "COLLAB_ALLOWED_LINK_HOSTS", "mercadolibre.com.mx,mercadolibre.com,mercadopago.com.mx,meli.la").split(",") if h.strip())
@@ -1858,7 +1859,7 @@ def _not_purged_clause(now: Optional[datetime] = None) -> Dict[str, Any]:
 def _has_lifecycle(collection_name: str, doc: Dict[str, Any]) -> bool:
     if doc.get("is_exclusive") is True:
         return False
-    return collection_name == "products" or str(doc.get("type") or "oferta") == "oferta"
+    return collection_name == "products" or str(doc.get("type") or "oferta") in LIFECYCLE_OFFER_TYPES
 
 
 def _stamp_lifecycle(collection_name: str, doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -1880,7 +1881,7 @@ async def _apply_lifecycle(col, collection_name: str, query: Dict[str, Any], cha
     if force_renew or (LIFECYCLE_PRICE_FIELDS & set(changed.keys())) or changed.get("is_exclusive") is False:
         guard: Dict[str, Any] = {"is_exclusive": {"$ne": True}}
         if collection_name == "offers":
-            guard["type"] = "oferta"
+            guard["type"] = {"$in": list(LIFECYCLE_OFFER_TYPES)}
         now = datetime.utcnow()
         await col.update_one({"$and": [query, guard]}, {"$set": {"purge_at": _purge_deadline(now), "last_synced_at": now}})
 
@@ -1928,7 +1929,7 @@ async def _collab_create(col_name: str, model: BaseModel, collab: Dict[str, Any]
     doc = {**data, **_collab_owner_fields(collab), "id": "c_" + _uuid.uuid4().hex[:14], "created_at": now,
            "is_exclusive": False, "active": data.get("active", True)}
     if col_name == "offers":
-        doc["type"] = "oferta"
+        doc["type"] = "descuento"  # tipo que lista el sitio público (/offers?type=descuento)
         exp = doc.get("expires_at")
         cap = _purge_deadline(now)
         if isinstance(exp, datetime) and exp.replace(tzinfo=None) > cap:
@@ -1996,7 +1997,7 @@ async def _lifecycle_status():
     total = await db.products.count_documents({})
     exclusive = await db.products.count_documents({"is_exclusive": True})
     with_purge = await db.products.count_documents({"purge_at": {"$exists": True}})
-    offers_oferta = await db.offers.count_documents({"type": "oferta"})
+    offers_oferta = await db.offers.count_documents({"type": {"$in": list(LIFECYCLE_OFFER_TYPES)}})
     older = await db.products.count_documents({"is_exclusive": {"$ne": True}, "created_at": {"$lt": now - timedelta(days=PRODUCT_LIFETIME_DAYS)}})
     return {"migrated": bool(cfg.get("migrated_at")), "migrated_at": cfg.get("migrated_at"), "lifetime_days": PRODUCT_LIFETIME_DAYS,
             "grace_hours": LIFECYCLE_GRACE_HOURS, "products_total": total, "products_exclusive_exempt": exclusive,
@@ -2030,7 +2031,7 @@ async def _lifecycle_migrate(confirm: bool):
     life_ms = PRODUCT_LIFETIME_DAYS * 24 * 3600 * 1000
     stage = [{"$set": {"purge_at": {"$max": [{"$add": [{"$ifNull": ["$created_at", now]}, life_ms]}, grace]}, "last_synced_at": now}}]
     await db.products.update_many({"is_exclusive": {"$ne": True}, "purge_at": {"$exists": False}}, stage)
-    await db.offers.update_many({"type": "oferta", "is_exclusive": {"$ne": True}, "purge_at": {"$exists": False}}, stage)
+    await db.offers.update_many({"type": {"$in": list(LIFECYCLE_OFFER_TYPES)}, "is_exclusive": {"$ne": True}, "purge_at": {"$exists": False}}, stage)
     try:
         await db.products.drop_index("created_at_1")  # el TTL anterior de 30 días ya no aplica
     except Exception as e:
@@ -2100,6 +2101,171 @@ for _prefix in ("", "/api"):
     @api_router.post(f"{_prefix}/admin/lifecycle/migrate", dependencies=admin_only)
     async def admin_lifecycle_migrate(body: LifecycleMigrateRequest):
         return await _lifecycle_migrate(body.confirm)
+
+
+# ==========================================================================
+# VIDEOS DE CREADORES (colección `videos`; se suman a los videos locales del admin sin reemplazarlos)
+# ==========================================================================
+# - Cada video lleva owner_type ('admin'|'collab'), owner_id y owner_tag (etiqueta de seguimiento) -> gestión privada por su creador.
+# - Públicamente solo se expone: id, title, url, buyUrl (enlace de afiliado), imageUrl y el nombre del creador (author).
+# - Solo YouTube / Shorts (es lo que reproduce el visor) y se guarda la URL canónica con el id validado.
+# - Los videos NO caducan a los 7 días: solo los elimina el admin o el colaborador dueño.
+COLLAB_MAX_VIDEOS = int(os.getenv("COLLAB_MAX_VIDEOS", "20"))
+_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+class VideoIn(BaseModel):
+    title: Optional[str] = None
+    url: Optional[str] = None
+    buyUrl: Optional[str] = None
+    imageUrl: Optional[str] = None
+    active: Optional[bool] = None
+
+
+def _youtube_id(url: Any) -> Optional[str]:
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return None
+    if parts.scheme != "https":
+        return None
+    host = (parts.hostname or "").lower()
+    for pre in ("www.", "m."):
+        if host.startswith(pre):
+            host = host[len(pre):]
+    vid = None
+    if host == "youtu.be":
+        vid = parts.path.strip("/").split("/")[0]
+    elif host == "youtube.com":
+        segs = [s for s in parts.path.split("/") if s]
+        if segs[:1] == ["watch"]:
+            vid = dict(parse_qsl(parts.query)).get("v")
+        elif segs[:1] in (["shorts"], ["embed"], ["live"]) and len(segs) > 1:
+            vid = segs[1]
+    return vid if vid and _YT_ID_RE.match(vid) else None
+
+
+def _clean_video_fields(data: Dict[str, Any], creating: bool) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if creating or data.get("title") is not None:
+        title = re.sub(r"\s+", " ", str(data.get("title") or "")).strip()
+        if not 2 <= len(title) <= 100:
+            raise HTTPException(status_code=422, detail="El título debe tener de 2 a 100 caracteres.")
+        out["title"] = title
+    if creating or data.get("url") is not None:
+        yid = _youtube_id(data.get("url"))
+        if not yid:
+            raise HTTPException(status_code=422, detail="Usa un enlace https de YouTube o YouTube Shorts válido.")
+        out["url"] = f"https://www.youtube.com/watch?v={yid}"
+    if data.get("buyUrl") is not None:
+        buy = str(data.get("buyUrl") or "").strip()
+        if buy:
+            _check_collab_links({"link": buy})  # https + Mercado Libre / afiliados
+            out["buyUrl"] = normalize_affiliate_link(buy)
+        else:
+            out["buyUrl"] = ""
+    if data.get("imageUrl") is not None:
+        img = str(data.get("imageUrl") or "").strip()
+        if img and not img.lower().startswith("https://"):
+            raise HTTPException(status_code=422, detail="La imagen debe ser un enlace https.")
+        out["imageUrl"] = img
+    if data.get("active") is not None:
+        out["active"] = bool(data["active"])
+    return out
+
+
+def _public_video(doc: Dict[str, Any]) -> Dict[str, Any]:
+    created = doc.get("created_at")
+    return {
+        "id": doc["id"], "title": doc.get("title"), "url": doc.get("url"), "buyUrl": doc.get("buyUrl") or "",
+        "imageUrl": doc.get("imageUrl") or "", "author": doc.get("author") or "CapiBara Oficial",
+        "likes": 0, "dislikes": 0, "hearts": 0, "source": "server",
+        "created_at": created.isoformat() + "Z" if isinstance(created, datetime) else None,
+    }
+
+
+def _owner_view_video(doc: Dict[str, Any]) -> Dict[str, Any]:
+    out = _public_video(doc)
+    out.update({"active": doc.get("active") is not False, "owner_type": doc.get("owner_type", "admin"), "tracking_tag": doc.get("owner_tag")})
+    return out
+
+
+async def _video_create(model: VideoIn, owner: Optional[Dict[str, Any]]):
+    data = _clean_video_fields(model.model_dump(), creating=True)
+    if owner is not None:
+        if await db.videos.count_documents({"owner_id": owner["_id"]}) >= COLLAB_MAX_VIDEOS:
+            raise HTTPException(status_code=403, detail=f"Llegaste al límite de {COLLAB_MAX_VIDEOS} videos. Elimina alguno para subir otro.")
+        who = {"owner_type": "collab", "owner_id": owner["_id"], "owner_tag": owner.get("tracking_tag"), "author": owner.get("display_name")}
+    else:
+        who = {"owner_type": "admin", "owner_id": "admin", "owner_tag": None, "author": "CapiBara Oficial"}
+    doc = {**data, **who, "id": "v_" + _uuid.uuid4().hex[:14], "active": data.get("active", True), "created_at": datetime.utcnow()}
+    await db.videos.insert_one(doc)
+    return {"success": True, "video": _owner_view_video(doc)}
+
+
+async def _video_update(video_id: str, model: VideoIn, owner: Optional[Dict[str, Any]]):
+    data = _clean_video_fields(model.model_dump(exclude_unset=True), creating=False)
+    if not data:
+        raise HTTPException(status_code=400, detail="No hay datos para actualizar.")
+    q = _own_query(video_id, owner) if owner is not None else get_query_id(video_id)
+    res = await db.videos.update_one(q, {"$set": {**data, "updated_at": datetime.utcnow()}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Video no encontrado (solo puedes editar tus propios videos).")
+    return {"success": True}
+
+
+async def _video_delete(video_id: str, owner: Optional[Dict[str, Any]]):
+    q = _own_query(video_id, owner) if owner is not None else get_query_id(video_id)
+    res = await db.videos.delete_one(q)
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Video no encontrado (solo puedes eliminar tus propios videos).")
+    return {"success": True}
+
+
+async def _video_list(owner: Optional[Dict[str, Any]]):
+    q = {"owner_id": owner["_id"]} if owner is not None else {}
+    return {"videos": [_owner_view_video(d) async for d in db.videos.find(q)], "limit": COLLAB_MAX_VIDEOS if owner is not None else None}
+
+
+for _prefix in ("", "/api"):
+    @api_router.get(f"{_prefix}/videos")
+    async def public_videos(response: Response):
+        response.headers["Cache-Control"] = PUBLIC_CACHE_CONTROL
+        docs = [d async for d in db.videos.find({"active": {"$ne": False}})]
+        docs.sort(key=lambda d: d.get("created_at") or datetime.min)
+        return [_public_video(d) for d in docs]
+
+    @api_router.get(f"{_prefix}/collab/videos")
+    async def collab_videos_list(collab: Dict[str, Any] = Depends(require_collab)):
+        return await _video_list(collab)
+
+    @api_router.post(f"{_prefix}/collab/videos")
+    async def collab_videos_create(video: VideoIn, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _video_create(video, collab)
+
+    @api_router.patch(f"{_prefix}/collab/videos/{{video_id}}")
+    async def collab_videos_update(video_id: str, video: VideoIn, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _video_update(video_id, video, collab)
+
+    @api_router.delete(f"{_prefix}/collab/videos/{{video_id}}")
+    async def collab_videos_delete(video_id: str, collab: Dict[str, Any] = Depends(require_collab)):
+        return await _video_delete(video_id, collab)
+
+    @api_router.get(f"{_prefix}/admin/videos", dependencies=admin_only)
+    async def admin_videos_list():
+        return await _video_list(None)
+
+    @api_router.post(f"{_prefix}/admin/videos", dependencies=admin_only)
+    async def admin_videos_create(video: VideoIn):
+        return await _video_create(video, None)
+
+    @api_router.patch(f"{_prefix}/admin/videos/{{video_id}}", dependencies=admin_only)
+    async def admin_videos_update(video_id: str, video: VideoIn):
+        return await _video_update(video_id, video, None)
+
+    @api_router.delete(f"{_prefix}/admin/videos/{{video_id}}", dependencies=admin_only)
+    async def admin_videos_delete(video_id: str):
+        return await _video_delete(video_id, None)
 
 
 app.include_router(api_router)

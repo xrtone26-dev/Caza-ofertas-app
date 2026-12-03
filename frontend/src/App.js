@@ -1539,6 +1539,20 @@ function App() {
     localStorage.setItem('CapiBaraVideos', JSON.stringify(tiktokVideos));
   }, [tiktokVideos]);
 
+  // Videos de creadores (colaboradores) publicados en el servidor. Se SUMAN a los videos locales del admin, nunca los reemplazan.
+  const [serverVideos, setServerVideos] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    axios.get(`${API}/videos`, { timeout: 60000 })
+      .then((res) => { if (alive && Array.isArray(res.data)) setServerVideos(res.data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const allVideos = useMemo(() => {
+    const ids = new Set(tiktokVideos.map((v) => String(v.id)));
+    return [...tiktokVideos, ...serverVideos.filter((v) => v && v.id && !ids.has(String(v.id)))];
+  }, [tiktokVideos, serverVideos]);
+
   const [themeMode, setThemeMode] = useState(() => {
     try { return localStorage.getItem('capibara_theme') || 'light'; } catch (e) { return 'light'; }
   });
@@ -3116,7 +3130,7 @@ function App() {
     if (!SHOW_VIDEOS_INTRO) {
       return (
         <YoutubeReelsPlayer
-          videos={tiktokVideos}
+          videos={allVideos}
           setTiktokVideos={setTiktokVideos}
           setToastMessage={setToastMessage}
           setShowToast={setShowToast}
@@ -3147,7 +3161,7 @@ function App() {
           </p>
         </div>
         <YoutubeReelsPlayer 
-          videos={tiktokVideos} 
+          videos={allVideos} 
           setTiktokVideos={setTiktokVideos}
           setToastMessage={setToastMessage} 
           setShowToast={setShowToast} 
