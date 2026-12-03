@@ -1815,6 +1815,7 @@ for _prefix in ("", "/api"):
         res = await db.collaborators.delete_one({"_id": collab_id})
         if res.deleted_count == 0:
             raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+        await db.collab_payments.delete_many({"collab_id": collab_id})  # sus comprobantes privados no quedan huérfanos
         return {"success": True}
 
 
@@ -2478,6 +2479,202 @@ for _prefix in ("", "/api"):
     @api_router.put(f"{_prefix}/admin/ml-tag", dependencies=admin_only)
     async def admin_ml_tag_put(body: AdminMLTag):
         return await _admin_set_ml_tag(body)
+
+
+# ==========================================================================
+# PAGOS MENSUALES DE COLABORADORES (comprobantes / reportes que sube el admin)
+# ==========================================================================
+# - Colección `collab_payments`: _id = "<collab_id>:<año>-<mes>" (un corte por colaborador+año+mes).
+#   Campos: collab_id, year, month, amount, title, note, file_name, file_type, file_size, file_data (bytes), created_at, updated_at.
+# - Archivo: PDF (principal) o .xlsx/.xlsm/.csv, validado por extensión + firma real del contenido, máx. PAYMENT_MAX_FILE_MB.
+#   Se guarda en Mongo (Render no tiene disco persistente). El envío es JSON con el archivo en base64 (sin multipart).
+# - Aislamiento: el colaborador solo lee los suyos (el dueño sale del token). Reemplazar/eliminar un mes no toca otros meses ni otros colaboradores.
+PAYMENT_MAX_FILE_BYTES = max(1, int(os.getenv("PAYMENT_MAX_FILE_MB", "6") or 6)) * 1024 * 1024
+PAYMENT_FILE_TYPES = {
+    ".pdf": "application/pdf",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ".csv": "text/csv",
+}
+MONTH_NAMES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+_payment_indexes_ready = False
+
+
+class PaymentIn(BaseModel):
+    amount: Optional[float] = None
+    title: Optional[str] = None
+    note: Optional[str] = None
+    file_name: Optional[str] = None
+    file_b64: Optional[str] = None
+
+
+async def _ensure_payment_indexes():
+    global _payment_indexes_ready
+    if _payment_indexes_ready:
+        return
+    try:
+        await db.collab_payments.create_index("collab_id")
+        _payment_indexes_ready = True
+    except Exception as e:
+        print(f"Error creando índices de collab_payments: {e}")
+
+
+def _payment_period(year: int, month: int) -> None:
+    if not 1 <= int(month) <= 12:
+        raise HTTPException(status_code=422, detail="Mes inválido (1 a 12).")
+    if not 2020 <= int(year) <= datetime.utcnow().year + 1:
+        raise HTTPException(status_code=422, detail="Año inválido.")
+
+
+def _payment_default_title(year: int, month: int) -> str:
+    return f"Corte de {MONTH_NAMES_ES[int(month) - 1]} {int(year)}"
+
+
+def _payment_safe_filename(raw: Any, ext: str) -> str:
+    name = str(raw or "").replace("\\", "/").split("/")[-1]
+    name = re.sub(r"[\x00-\x1f\x7f\"<>|:*?]", "", name).strip().strip(".")
+    stem = name[: -len(ext)] if name.lower().endswith(ext) else name
+    stem = re.sub(r"\s+", " ", stem).strip()[:80] or "comprobante"
+    return stem + ext
+
+
+def _payment_validate_file(file_name: Any, file_b64: Any):
+    """Devuelve (bytes, nombre_seguro, mime). 422 si la extensión, el tamaño o la firma del archivo no cuadran."""
+    base_name = str(file_name or "").replace("\\", "/").split("/")[-1].strip()
+    ext = ("." + base_name.rsplit(".", 1)[-1].lower()) if "." in base_name else ""
+    if ext not in PAYMENT_FILE_TYPES:
+        raise HTTPException(status_code=422, detail="Formato no permitido. Sube un PDF (o .xlsx, .xlsm, .csv).")
+    raw = str(file_b64 or "")
+    if raw.startswith("data:") and "," in raw[:200]:
+        raw = raw.split(",", 1)[1]
+    raw = re.sub(r"\s+", "", raw)
+    if not raw:
+        raise HTTPException(status_code=422, detail="El archivo está vacío.")
+    if len(raw) > (PAYMENT_MAX_FILE_BYTES * 4) // 3 + 8:
+        raise HTTPException(status_code=413, detail=f"El archivo supera el máximo de {PAYMENT_MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    try:
+        data = _b64.b64decode(raw, validate=True)
+    except Exception:
+        raise HTTPException(status_code=422, detail="El archivo no se pudo leer (base64 inválido).")
+    if not data:
+        raise HTTPException(status_code=422, detail="El archivo está vacío.")
+    if len(data) > PAYMENT_MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail=f"El archivo supera el máximo de {PAYMENT_MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    if ext == ".pdf" and b"%PDF-" not in data[:1024]:
+        raise HTTPException(status_code=422, detail="El archivo no es un PDF válido.")
+    if ext in (".xlsx", ".xlsm") and not data.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=422, detail="El archivo no es un Excel válido.")
+    if ext == ".csv" and b"\x00" in data[:8192]:
+        raise HTTPException(status_code=422, detail="El archivo no es un CSV de texto válido.")
+    return data, _payment_safe_filename(base_name, ext), PAYMENT_FILE_TYPES[ext]
+
+
+def _payment_view(doc: Dict[str, Any]) -> Dict[str, Any]:
+    upd = doc.get("updated_at")
+    return {"year": doc.get("year"), "month": doc.get("month"), "month_name": MONTH_NAMES_ES[int(doc.get("month", 1)) - 1],
+            "amount": doc.get("amount"), "title": doc.get("title"), "note": doc.get("note") or "",
+            "has_file": bool(doc.get("file_name")), "file_name": doc.get("file_name"), "file_type": doc.get("file_type"),
+            "file_size": doc.get("file_size"), "updated_at": upd.isoformat() + "Z" if isinstance(upd, datetime) else None}
+
+
+async def _payments_for(collab_id: str) -> List[Dict[str, Any]]:
+    docs = [d async for d in db.collab_payments.find({"collab_id": collab_id}, {"file_data": 0})]
+    docs.sort(key=lambda d: (int(d.get("year", 0)), int(d.get("month", 0))), reverse=True)
+    return [_payment_view(d) for d in docs]
+
+
+def _payment_file_response(doc: Dict[str, Any]) -> Response:
+    from urllib.parse import quote
+    data = doc.get("file_data")
+    if not data or not doc.get("file_name"):
+        raise HTTPException(status_code=404, detail="Este corte no tiene archivo.")
+    name = str(doc["file_name"])
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", name) or "comprobante"
+    return Response(content=bytes(data), media_type=doc.get("file_type") or "application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+async def _payment_doc(collab_id: str, year: int, month: int) -> Optional[Dict[str, Any]]:
+    return await db.collab_payments.find_one({"_id": f"{collab_id}:{int(year)}-{int(month):02d}"})
+
+
+async def _admin_payment_put(collab_id: str, year: int, month: int, body: PaymentIn):
+    if not await db.collaborators.find_one({"_id": collab_id}):
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+    _payment_period(year, month)
+    amount = body.amount
+    if amount is None or isinstance(amount, bool) or amount != amount or amount < 0 or amount > 10**9:
+        raise HTTPException(status_code=422, detail="Captura el monto total del corte (número mayor o igual a 0).")
+    title = re.sub(r"\s+", " ", str(body.title or "")).strip()[:80] or _payment_default_title(year, month)
+    note = str(body.note or "").strip()[:500]
+    await _ensure_payment_indexes()
+    now = datetime.utcnow()
+    sets: Dict[str, Any] = {"collab_id": collab_id, "year": int(year), "month": int(month), "amount": round(float(amount), 2),
+                            "title": title, "note": note, "updated_at": now}
+    if body.file_b64:
+        data, fname, mime = _payment_validate_file(body.file_name, body.file_b64)
+        sets.update({"file_name": fname, "file_type": mime, "file_size": len(data), "file_data": data})
+    pid = f"{collab_id}:{int(year)}-{int(month):02d}"
+    existed = await db.collab_payments.find_one({"_id": pid})
+    await db.collab_payments.update_one({"_id": pid}, {"$set": sets, "$setOnInsert": {"created_at": now}}, upsert=True)
+    doc = await db.collab_payments.find_one({"_id": pid})
+    return {"success": True, "replaced": bool(existed), "payment": _payment_view(doc)}
+
+
+async def _admin_payment_delete(collab_id: str, year: int, month: int):
+    _payment_period(year, month)
+    res = await db.collab_payments.delete_one({"_id": f"{collab_id}:{int(year)}-{int(month):02d}"})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Ese corte no existe.")
+    return {"success": True}
+
+
+async def _admin_collab_detail(collab_id: str):
+    doc = await db.collaborators.find_one({"_id": collab_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+    view = _admin_view_collab(doc)
+    view["counts"] = {"products": await db.products.count_documents({"owner_id": collab_id}),
+                      "offers": await db.offers.count_documents({"owner_id": collab_id}),
+                      "videos": await db.videos.count_documents({"owner_id": collab_id})}
+    return {"collaborator": view, "payments": await _payments_for(collab_id)}
+
+
+for _prefix in ("", "/api"):
+    @api_router.get(f"{_prefix}/admin/collaborators/{{collab_id}}/detail", dependencies=admin_only)
+    async def admin_collab_detail(collab_id: str):
+        return await _admin_collab_detail(collab_id)
+
+    @api_router.get(f"{_prefix}/admin/collaborators/{{collab_id}}/payments", dependencies=admin_only)
+    async def admin_payments_list(collab_id: str):
+        return {"payments": await _payments_for(collab_id)}
+
+    @api_router.put(f"{_prefix}/admin/collaborators/{{collab_id}}/payments/{{year}}/{{month}}", dependencies=admin_only)
+    async def admin_payment_put(collab_id: str, year: int, month: int, body: PaymentIn):
+        return await _admin_payment_put(collab_id, year, month, body)
+
+    @api_router.delete(f"{_prefix}/admin/collaborators/{{collab_id}}/payments/{{year}}/{{month}}", dependencies=admin_only)
+    async def admin_payment_delete(collab_id: str, year: int, month: int):
+        return await _admin_payment_delete(collab_id, year, month)
+
+    @api_router.get(f"{_prefix}/admin/collaborators/{{collab_id}}/payments/{{year}}/{{month}}/file", dependencies=admin_only)
+    async def admin_payment_file(collab_id: str, year: int, month: int):
+        doc = await _payment_doc(collab_id, year, month)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Ese corte no existe.")
+        return _payment_file_response(doc)
+
+    @api_router.get(f"{_prefix}/collab/payments")
+    async def collab_payments_list(collab: Dict[str, Any] = Depends(require_collab)):
+        return {"payments": await _payments_for(collab["_id"])}
+
+    @api_router.get(f"{_prefix}/collab/payments/{{year}}/{{month}}/file")
+    async def collab_payment_file(year: int, month: int, collab: Dict[str, Any] = Depends(require_collab)):
+        doc = await _payment_doc(collab["_id"], year, month)  # el dueño sale del token: imposible pedir el de otro
+        if not doc:
+            raise HTTPException(status_code=404, detail="Ese corte no existe.")
+        return _payment_file_response(doc)
 
 
 app.include_router(api_router)
