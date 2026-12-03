@@ -2268,4 +2268,216 @@ for _prefix in ("", "/api"):
         return await _video_delete(video_id, None)
 
 
+# ==========================================================================
+# MÉTRICAS DE MERCADO LIBRE POR ETIQUETA DE SEGUIMIENTO (aisladas por usuario)
+# ==========================================================================
+# - Colección `ml_tag_metrics`: una fila por (etiqueta, día): etiqueta_seguimiento, tag_lower, fecha (YYYY-MM-DD),
+#   clics, unidades_vendidas, tasa_conversion (%), aumento_estimado, fecha_dt (para el TTL), updated_at.
+# - Índice único (tag_lower, fecha) => la ingesta diaria es un upsert idempotente. TTL de 365 días sobre fecha_dt.
+# - Ingesta: POST /api/bot/ml-tag-metrics (X-API-Key = BOT_API_KEY). El bot de IntelliJ NO se modifica: cualquier
+#   proceso con la clave puede enviar el corte diario (ver docs/INGESTA_ML_ETIQUETAS.md).
+# - Lectura: el colaborador solo ve SU etiqueta (se toma del token, nunca de un parámetro); el admin ve cualquiera.
+ML_METRICS_HISTORY_DAYS = max(31, int(os.getenv("ML_METRICS_HISTORY_DAYS", "365") or 365))
+ML_METRICS_MAX_BATCH = 500
+ML_RANGE_DAYS = {"day": 1, "dia": 1, "today": 1, "week": 7, "semana": 7, "7d": 7, "15d": 15, "quincena": 15,
+                 "month": 30, "mes": 30, "30d": 30, "year": 365, "ano": 365, "año": 365, "365d": 365}
+ML_ADMIN_TAG_ENV = (os.getenv("ADMIN_TRACKING_TAG") or "").strip()
+_ml_indexes_ready = False
+
+
+class MLTagMetricsBatch(BaseModel):
+    metrics: List[Dict[str, Any]]
+    fecha: Optional[str] = None  # fecha por defecto para las filas que no traen la suya (corte de las 8 p.m.)
+
+
+def _mx_today() -> datetime:
+    return datetime.utcnow() - timedelta(hours=6)  # America/Mexico_City (sin horario de verano)
+
+
+async def _ensure_ml_indexes():
+    global _ml_indexes_ready
+    if _ml_indexes_ready:
+        return
+    try:
+        await db.ml_tag_metrics.create_index([("tag_lower", 1), ("fecha", 1)], unique=True)
+        await db.ml_tag_metrics.create_index("fecha_dt", expireAfterSeconds=ML_METRICS_HISTORY_DAYS * 86400)
+        _ml_indexes_ready = True
+    except Exception as e:
+        print(f"Error creando índices de ml_tag_metrics: {e}")
+
+
+def _ml_num(raw: Any, name: str, lo: float, hi: float, as_int: bool = False):
+    if isinstance(raw, bool):
+        raise ValueError(f"{name} inválido")
+    try:
+        val = float(str(raw).strip().replace(",", ".")) if isinstance(raw, str) else float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} inválido")
+    if val != val or val in (float("inf"), float("-inf")) or val < lo or val > hi:
+        raise ValueError(f"{name} fuera de rango")
+    return int(round(val)) if as_int else round(val, 4)
+
+
+def _ml_conversion(clics: int, unidades: int) -> float:
+    return round(unidades * 100.0 / clics, 2) if clics > 0 else 0.0
+
+
+def _clean_ml_row(raw: Any, default_date: Optional[str]) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("fila inválida")
+    tag = str(raw.get("etiqueta_seguimiento") or "").strip()
+    if not COLLAB_TAG_RE.match(tag):
+        raise ValueError("etiqueta_seguimiento inválida")
+    fecha = str(raw.get("fecha") or default_date or _mx_today().strftime("%Y-%m-%d")).strip()
+    try:
+        fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("fecha inválida (usa YYYY-MM-DD)")
+    if fecha_dt > _mx_today() + timedelta(days=1):
+        raise ValueError("fecha futura")
+    if fecha_dt < _mx_today() - timedelta(days=ML_METRICS_HISTORY_DAYS):
+        raise ValueError("fecha fuera del historial")
+    clics = _ml_num(raw.get("clics", 0), "clics", 0, 10**9, True)
+    unidades = _ml_num(raw.get("unidades_vendidas", 0), "unidades_vendidas", 0, 10**9, True)
+    tasa_raw = raw.get("tasa_conversion")
+    tasa = _ml_conversion(clics, unidades) if tasa_raw in (None, "") else _ml_num(tasa_raw, "tasa_conversion", 0, 100)
+    aumento = _ml_num(raw.get("aumento_estimado", 0) if raw.get("aumento_estimado") not in (None, "") else 0, "aumento_estimado", -10**9, 10**9)
+    return {"etiqueta_seguimiento": tag, "tag_lower": tag.lower(), "fecha": fecha, "fecha_dt": fecha_dt,
+            "clics": clics, "unidades_vendidas": unidades, "tasa_conversion": tasa, "aumento_estimado": aumento}
+
+
+async def _ml_ingest(body: MLTagMetricsBatch):
+    rows = body.metrics
+    if not rows:
+        raise HTTPException(status_code=400, detail="metrics vacío")
+    if len(rows) > ML_METRICS_MAX_BATCH:
+        raise HTTPException(status_code=413, detail=f"Máximo {ML_METRICS_MAX_BATCH} filas por envío")
+    default_date = None
+    if body.fecha:
+        try:
+            datetime.strptime(body.fecha, "%Y-%m-%d")
+            default_date = body.fecha
+        except ValueError:
+            raise HTTPException(status_code=400, detail="fecha inválida (usa YYYY-MM-DD)")
+    await _ensure_ml_indexes()
+    accepted, rejected = 0, []  # etiqueta+día repetidos en el lote: gana la última (dos upserts)
+    now = datetime.utcnow()
+    for i, raw in enumerate(rows):
+        try:
+            doc = _clean_ml_row(raw, default_date)
+        except ValueError as e:
+            rejected.append({"index": i, "error": str(e)})
+            continue
+        await db.ml_tag_metrics.update_one(
+            {"tag_lower": doc["tag_lower"], "fecha": doc["fecha"]},
+            {"$set": {**doc, "updated_at": now}, "$setOnInsert": {"created_at": now}}, upsert=True)
+        accepted += 1
+    return {"success": True, "accepted": accepted, "rejected": rejected}
+
+
+async def _ml_range_payload(tag: str, rng: str) -> Dict[str, Any]:
+    days = ML_RANGE_DAYS.get(str(rng or "week").strip().lower())
+    if not days:
+        raise HTTPException(status_code=400, detail="range inválido (day, week, 15d, month, year)")
+    today = _mx_today()
+    start = (today - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    end = today.strftime("%Y-%m-%d")
+    docs = await db.ml_tag_metrics.find({"tag_lower": tag.lower(), "fecha": {"$gte": start, "$lte": end}}).sort("fecha", 1).to_list(length=400)
+    out_days, clics, unidades, aum_sum = [], 0, 0, 0.0
+    for d in docs:
+        c, u = int(d.get("clics", 0) or 0), int(d.get("unidades_vendidas", 0) or 0)
+        clics += c
+        unidades += u
+        aum_sum += float(d.get("aumento_estimado", 0) or 0)
+        out_days.append({"fecha": d.get("fecha"), "clics": c, "unidades_vendidas": u,
+                         "tasa_conversion": float(d.get("tasa_conversion", 0) or 0),
+                         "aumento_estimado": float(d.get("aumento_estimado", 0) or 0)})
+    last = max((d.get("updated_at") for d in docs if d.get("updated_at")), default=None)
+    return {"etiqueta_seguimiento": tag, "range": str(rng or "week").lower(), "days_in_range": days, "from": start, "to": end,
+            "days": out_days,
+            "totals": {"clics": clics, "unidades_vendidas": unidades, "tasa_conversion": _ml_conversion(clics, unidades),
+                       "aumento_estimado": round(aum_sum / len(out_days), 4) if out_days else 0.0, "days_with_data": len(out_days)},
+            "last_update": last.isoformat() + "Z" if last else None}
+
+
+async def _admin_own_tag() -> str:
+    doc = await db.config.find_one({"_id": "admin_ml_tag"}) or {}
+    return str(doc.get("tag") or ML_ADMIN_TAG_ENV or "")
+
+
+class AdminMLTag(BaseModel):
+    tag: str
+
+
+async def _admin_set_ml_tag(body: AdminMLTag):
+    tag = str(body.tag or "").strip()
+    if tag and not COLLAB_TAG_RE.match(tag):
+        raise HTTPException(status_code=400, detail="Etiqueta inválida (letras, números, - y _; 2 a 40 caracteres).")
+    if tag and await db.collaborators.find_one({"tracking_tag_lower": tag.lower()}):
+        raise HTTPException(status_code=409, detail="Esa etiqueta ya pertenece a un colaborador.")
+    await db.config.update_one({"_id": "admin_ml_tag"}, {"$set": {"tag": tag, "updated_at": datetime.utcnow()}}, upsert=True)
+    return {"success": True, "tag": tag}
+
+
+async def _admin_ml_tags():
+    collabs = await db.collaborators.find({}).to_list(length=1000)
+    known = {}
+    for c in collabs:
+        t = str(c.get("tracking_tag") or "")
+        if t:
+            known[t.lower()] = {"tag": t, "owner": "collaborator", "username": c.get("username"), "display_name": c.get("display_name")}
+    own = await _admin_own_tag()
+    if own:
+        known[own.lower()] = {"tag": own, "owner": "admin", "username": None, "display_name": "Admin"}
+    seen = await db.ml_tag_metrics.distinct("etiqueta_seguimiento")
+    for t in seen or []:
+        known.setdefault(str(t).lower(), {"tag": t, "owner": "unassigned", "username": None, "display_name": None})
+    return {"admin_tag": own, "tags": sorted(known.values(), key=lambda x: x["tag"].lower())}
+
+
+async def _admin_ml_metrics(tag: Optional[str], rng: str):
+    t = (tag or "").strip() or await _admin_own_tag()
+    if not t:
+        raise HTTPException(status_code=400, detail="Indica una etiqueta (o configura la tuya en /admin/ml-tag).")
+    return await _ml_range_payload(t, rng)
+
+
+async def _collab_site_metrics(period: str):
+    payload = await _metrics_payload(period if period in ("today", "7d", "30d") else "7d", None, None)
+    # Solo contadores generales del sitio (sin claves por producto/oferta ni nada administrativo).
+    return {"period": payload.get("period"), "range": payload.get("range"),
+            "summary": {"c": (payload.get("summary") or {}).get("c", {})},
+            "daily": [{"day": d.get("day"), "c": d.get("c", {})} for d in payload.get("daily", [])]}
+
+
+for _prefix in ("", "/api"):
+    @api_router.post(f"{_prefix}/bot/ml-tag-metrics", dependencies=[Depends(require_bot_key)])
+    async def bot_ml_tag_metrics(body: MLTagMetricsBatch):
+        return await _ml_ingest(body)
+
+    @api_router.get(f"{_prefix}/collab/ml-metrics")
+    async def collab_ml_metrics(range: str = "week", collab: Dict[str, Any] = Depends(require_collab)):
+        return await _ml_range_payload(str(collab.get("tracking_tag") or ""), range)
+
+    @api_router.get(f"{_prefix}/collab/site-metrics")
+    async def collab_site_metrics(period: str = "7d", collab: Dict[str, Any] = Depends(require_collab)):
+        return await _collab_site_metrics(period)
+
+    @api_router.get(f"{_prefix}/admin/ml-metrics", dependencies=admin_only)
+    async def admin_ml_metrics(tag: Optional[str] = None, range: str = "week"):
+        return await _admin_ml_metrics(tag, range)
+
+    @api_router.get(f"{_prefix}/admin/ml-metrics/tags", dependencies=admin_only)
+    async def admin_ml_metrics_tags():
+        return await _admin_ml_tags()
+
+    @api_router.get(f"{_prefix}/admin/ml-tag", dependencies=admin_only)
+    async def admin_ml_tag_get():
+        return {"tag": await _admin_own_tag()}
+
+    @api_router.put(f"{_prefix}/admin/ml-tag", dependencies=admin_only)
+    async def admin_ml_tag_put(body: AdminMLTag):
+        return await _admin_set_ml_tag(body)
+
+
 app.include_router(api_router)
