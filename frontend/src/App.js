@@ -87,7 +87,7 @@ import { ShareMenu, parseShareParams, clearShareParams } from './components/shar
 import ProductDetailModal from './components/ProductDetailModal';
 import { SOCIAL_LINKS } from './siteConfig';
 
-const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
+export const BACKEND_URL = 'https://caza-ofertas-backend.onrender.com';
 import { initMetrics, track } from './metrics';
 import { useUserAccount, AccountChip, AccountModal } from './components/UserAccount';
 
@@ -1543,9 +1543,12 @@ function App() {
   const [serverVideos, setServerVideos] = useState([]);
   useEffect(() => {
     let alive = true;
-    axios.get(`${API}/videos`, { timeout: 60000 })
-      .then((res) => { if (alive && Array.isArray(res.data)) setServerVideos(res.data); })
-      .catch(() => {});
+    (async () => {
+      try {
+        const res = await axios.get(`${API}/videos`, { timeout: 60000 });
+        if (alive && Array.isArray(res.data)) setServerVideos(res.data);
+      } catch (e) { /* sin videos de creadores: se muestran solo los locales */ }
+    })();
     return () => { alive = false; };
   }, []);
   const allVideos = useMemo(() => {
