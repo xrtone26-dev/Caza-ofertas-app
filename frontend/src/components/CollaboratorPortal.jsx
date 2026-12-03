@@ -6,7 +6,7 @@ import { readCollabToken as readToken, saveCollabToken as saveToken, saveBlobAs,
 
 const fmtN = (n) => Number(n || 0).toLocaleString('es-MX');
 const fmtPct = (n) => `${Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })} %`;
-const money = (n) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }));
+const money = (n) => (n === null || n === undefined || n === '' || Number(n) <= 0 ? '—' : Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }));
 const errText = (e, fallback) => {
   const st = e && e.response && e.response.status;
   const d = e && e.response && e.response.data && e.response.data.detail;
@@ -39,8 +39,21 @@ function Field({ label, children, hint }) {
   );
 }
 
+// Miniatura del producto con respaldo limpio si no hay imagen o no carga.
+function Thumb({ src, alt }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  const ok = src && /^https?:\/\//i.test(src) && !failed;
+  return (
+    <div data-testid="item-thumb" data-state={ok ? 'image' : 'fallback'} className="shrink-0 w-14 h-14 rounded-lg border border-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center">
+      {ok ? <img src={src} alt={alt || ''} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="w-full h-full object-contain" />
+        : <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" className="text-gray-300" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></svg>}
+    </div>
+  );
+}
+
 // ---------- Productos y ofertas ----------
-const EMPTY_PRODUCT = { nombre: '', original_price: '', discount_price: '', link: '', image_url: '', installments_text: '', shipping_text: '' };
+const EMPTY_PRODUCT = { nombre: '', original_price: '', discount_price: '', link: '', image_url: '' };
 const EMPTY_OFFER = { title: '', description: '', descuento: '', precio: '', link: '', expires_at: '' };
 
 function ItemsTab({ http, kind }) {
@@ -69,7 +82,7 @@ function ItemsTab({ http, kind }) {
   const toBody = () => {
     if (isProd) {
       const orig = Number(form.original_price); const disc = Number(form.discount_price);
-      const body = { nombre: form.nombre.trim(), link: form.link.trim(), image_url: form.image_url.trim(), installments_text: form.installments_text.trim(), shipping_text: form.shipping_text.trim() };
+      const body = { nombre: form.nombre.trim(), link: form.link.trim(), image_url: form.image_url.trim() };
       if (form.original_price !== '' && Number.isFinite(orig)) body.original_price = orig;
       if (form.discount_price !== '' && Number.isFinite(disc)) body.discount_price = disc;
       if (orig > 0 && disc > 0 && disc < orig) body.discount_percentage = Math.round((1 - disc / orig) * 100);
@@ -101,7 +114,7 @@ function ItemsTab({ http, kind }) {
 
   const startEdit = (it) => {
     setEditId(it.id); setOk(''); setError('');
-    if (isProd) setForm({ nombre: it.nombre || '', original_price: it.original_price ?? '', discount_price: it.discount_price ?? '', link: it.link || it.affiliate_link || '', image_url: it.image_url || '', installments_text: it.installments_text || '', shipping_text: it.shipping_text || '' });
+    if (isProd) setForm({ nombre: it.nombre || '', original_price: it.original_price ?? '', discount_price: it.discount_price ?? '', link: it.link || it.affiliate_link || '', image_url: it.image_url || '' });
     else setForm({ title: it.title || it.nombre || '', description: it.description || '', descuento: it.descuento || '', precio: it.precio || '', link: it.link || '', expires_at: it.expires_at ? String(it.expires_at).slice(0, 16) : '' });
   };
   const renew = async (it) => {
@@ -114,12 +127,6 @@ function ItemsTab({ http, kind }) {
     try { await http.delete(`${base}/${it.id}`, { timeout: 30000 }); setOk('Eliminado.'); if (editId === it.id) { setEditId(''); setForm(EMPTY); } await load(); } catch (e) { setError(errText(e, 'No se pudo eliminar.')); }
     setBusy(false);
   };
-  const toggle = async (it) => {
-    setBusy(true); setError(''); setOk('');
-    try { await http.patch(`${base}/${it.id}`, { active: it.active === false }, { timeout: 30000 }); await load(); } catch (e) { setError(errText(e, 'No se pudo actualizar.')); }
-    setBusy(false);
-  };
-
   const noun = isProd ? 'producto' : 'oferta';
   return (
     <div data-testid={`collab-${kind}`}>
@@ -137,8 +144,6 @@ function ItemsTab({ http, kind }) {
             <Field label="Precio con descuento (MXN)" hint="El % de descuento se calcula solo."><input data-testid="f-disc" className={inp} inputMode="decimal" value={form.discount_price} onChange={(e) => setForm({ ...form, discount_price: e.target.value })} /></Field>
             <div className="sm:col-span-2"><Field label="Tu enlace de afiliado"><input data-testid="f-link" className={inp} value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://meli.la/..." /></Field></div>
             <div className="sm:col-span-2"><Field label="Imagen (enlace https)"><input data-testid="f-img" className={inp} value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} placeholder="https://..." /></Field></div>
-            <Field label="Meses sin intereses (opcional)"><input data-testid="f-msi" className={inp} value={form.installments_text} onChange={(e) => setForm({ ...form, installments_text: e.target.value })} placeholder="12 MSI" /></Field>
-            <Field label="Envío (opcional)"><input data-testid="f-ship" className={inp} value={form.shipping_text} onChange={(e) => setForm({ ...form, shipping_text: e.target.value })} placeholder="Envío gratis" /></Field>
           </>
         ) : (
           <>
@@ -162,17 +167,19 @@ function ItemsTab({ http, kind }) {
             const name = it.nombre || it.title || '(sin nombre)';
             return (
               <li key={it.id} data-testid={`${kind}-row`} className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Thumb src={it.image_url} alt={name} />
+                  <div className="min-w-0">
                   <p className="font-bold text-gray-900 truncate">{name} {it.active === false ? <span className="ml-1 text-[11px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600 font-bold">Oculto</span> : null}</p>
                   <p className="text-xs text-gray-600">
                     {isProd ? `${money(it.discount_price)} (antes ${money(it.original_price)})` : [it.descuento, it.precio].filter(Boolean).join(' · ') || 'Oferta'}
                     {left !== null ? <span className={`ml-2 font-bold ${left <= 1 ? 'text-red-600' : 'text-gray-700'}`} data-testid={`${kind}-left`}>· vence en {left} {left === 1 ? 'día' : 'días'}</span> : null}
                   </p>
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" disabled={busy} onClick={() => renew(it)} data-testid={`${kind}-renew`} className={`${btn} !py-1 !px-2 !text-xs bg-green-600 text-white`}>Renovar</button>
                   <button type="button" onClick={() => startEdit(it)} data-testid={`${kind}-edit`} className={`${btn} !py-1 !px-2 !text-xs bg-gray-100 border border-gray-300`}>Editar</button>
-                  <button type="button" disabled={busy} onClick={() => toggle(it)} data-testid={`${kind}-toggle`} className={`${btn} !py-1 !px-2 !text-xs bg-gray-100 border border-gray-300`}>{it.active === false ? 'Mostrar' : 'Ocultar'}</button>
                   {confirm === it.id ? (
                     <>
                       <button type="button" disabled={busy} onClick={() => remove(it)} data-testid={`${kind}-del-yes`} className={`${btn} !py-1 !px-2 !text-xs bg-red-600 text-white`}>Confirmar eliminar</button>
@@ -215,7 +222,7 @@ function VideosTab({ http }) {
   const save = async (ev) => {
     ev.preventDefault();
     if (busy) return;
-    if (!form.title.trim() || (!editId && !form.url.trim())) { setError('Escribe el título y el enlace de YouTube.'); return; }
+    if (!form.title.trim() || (!editId && !form.url.trim())) { setError('Escribe el título y el enlace del video.'); return; }
     setBusy(true); setError(''); setOk('');
     try {
       const body = { title: form.title.trim(), buyUrl: form.buyUrl.trim(), imageUrl: form.imageUrl.trim() };
@@ -241,12 +248,12 @@ function VideosTab({ http }) {
 
   return (
     <div data-testid="collab-videos">
-      <p className="text-xs text-gray-600 mb-3">Publica videos de YouTube o Shorts anunciando un producto con tu enlace de afiliado. Los videos no vencen: solo tú (o el administrador) pueden quitarlos.{limit ? ` Límite: ${limit} videos.` : ''}</p>
+      <p className="text-xs text-gray-600 mb-3">Publica videos anunciando un producto con tu enlace de afiliado. Pega el enlace (https://…) de donde esté tu video: los de YouTube se reproducen dentro del sitio y los de otras plataformas (TikTok, Instagram, Facebook…) se abren en su sitio original. Los videos no vencen: solo tú (o el administrador) pueden quitarlos.{limit ? ` Límite: ${limit} videos.` : ''}</p>
       {error && <Msg testid="videos-error">{error}</Msg>}
       {ok && <Msg kind="ok" testid="videos-ok">{ok}</Msg>}
       <form onSubmit={save} data-testid="videos-form" className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 border border-gray-200 rounded-xl p-3 mb-4">
         <div className="sm:col-span-2"><Field label="Título"><input data-testid="v-title" className={inp} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={100} /></Field></div>
-        <div className="sm:col-span-2"><Field label={editId ? 'Enlace de YouTube (déjalo vacío para conservar el actual)' : 'Enlace de YouTube'}><input data-testid="v-url" className={inp} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://www.youtube.com/shorts/..." /></Field></div>
+        <div className="sm:col-span-2"><Field label={editId ? 'Enlace del video (déjalo vacío para conservar el actual)' : 'Enlace del video'}><input data-testid="v-url" className={inp} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://..." /></Field></div>
         <div className="sm:col-span-2"><Field label="Tu enlace de afiliado del producto (opcional)"><input data-testid="v-buy" className={inp} value={form.buyUrl} onChange={(e) => setForm({ ...form, buyUrl: e.target.value })} placeholder="https://meli.la/..." /></Field></div>
         <div className="sm:col-span-2"><Field label="Imagen del producto (opcional, https)"><input data-testid="v-img" className={inp} value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} /></Field></div>
         <div className="sm:col-span-2 flex gap-2">
@@ -260,7 +267,7 @@ function VideosTab({ http }) {
             <li key={v.id} data-testid="video-row" className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-bold text-gray-900 truncate">{v.title} <span className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full font-bold ${v.active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>{v.active ? 'Visible' : 'Oculto'}</span></p>
-                <p className="text-xs text-gray-600 break-all"><a className="underline" href={v.url} target="_blank" rel="noopener noreferrer">ver en YouTube</a></p>
+                <p className="text-xs text-gray-600 break-all"><a className="underline" href={v.url} target="_blank" rel="noopener noreferrer">abrir video</a></p>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <button type="button" onClick={() => { setEditId(v.id); setForm({ title: v.title || '', url: '', buyUrl: v.buyUrl || '', imageUrl: v.imageUrl || '' }); setOk(''); setError(''); }} data-testid="video-edit" className={`${btn} !py-1 !px-2 !text-xs bg-gray-100 border border-gray-300`}>Editar</button>
@@ -470,7 +477,7 @@ function PasswordTab({ http, onNewToken }) {
 }
 
 // ---------- Portal ----------
-const TABS = [['products', 'Productos'], ['offers', 'Ofertas'], ['videos', 'Videos'], ['site', 'Métricas del sitio'], ['tag', 'Mi etiqueta'], ['payments', 'Mis pagos'], ['password', 'Contraseña']];
+const TABS = [['products', 'Productos'], ['videos', 'Videos'], ['site', 'Métricas del sitio'], ['tag', 'Mi etiqueta'], ['payments', 'Mis pagos'], ['password', 'Contraseña']];
 
 export default function CollaboratorPortal({ API }) {
   const tokenRef = useRef(readToken());
@@ -570,7 +577,6 @@ export default function CollaboratorPortal({ API }) {
       </nav>
       <div className="bg-white border border-gray-200 rounded-2xl p-4">
         {tab === 'products' && <ItemsTab key="products" http={http} kind="products" />}
-        {tab === 'offers' && <ItemsTab key="offers" http={http} kind="offers" />}
         {tab === 'videos' && <VideosTab http={http} />}
         {tab === 'site' && <SiteMetricsTab http={http} />}
         {tab === 'tag' && <TagMetricsTab http={http} tag={me && me.tracking_tag} />}
