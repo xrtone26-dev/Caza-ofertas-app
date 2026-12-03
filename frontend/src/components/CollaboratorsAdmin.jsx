@@ -3,6 +3,7 @@
 // estado del ciclo de 7 días (la migración requiere confirmación escrita) y métricas de Mercado Libre por etiqueta.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Copy, Trash2, Eye, EyeOff, KeyRound, Power } from 'lucide-react';
+import { saveBlobAs, openBlobInTab, MONTHS_ES, PAYMENT_MAX_MB, PAYMENT_EXTS, fmtBytes } from './collabSession';
 
 const fmtN = (n) => Number(n || 0).toLocaleString('es-MX');
 const fmtDate = (iso) => {
@@ -56,6 +57,161 @@ function OneTimePassword({ info, onClose }) {
   );
 }
 
+const readAsBase64 = (file) => new Promise((resolve, reject) => {
+  const fr = new FileReader();
+  fr.onload = () => { const r = String(fr.result || ''); resolve(r.includes(',') ? r.split(',')[1] : r); };
+  fr.onerror = () => reject(new Error('lectura'));
+  fr.readAsDataURL(file);
+});
+const money = (n) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }));
+
+// Detalle del colaborador: resumen del perfil + cortes de pago mensuales (PDF/Excel) que verá en "Mis pagos".
+function CollaboratorDetail({ http, collab }) {
+  const thisYear = new Date().getFullYear();
+  const blank = useMemo(() => ({ month: new Date().getMonth() + 1, year: thisYear, amount: '', title: '', note: '' }), [thisYear]);
+  const [detail, setDetail] = useState(null);
+  const [payments, setPayments] = useState([]);
+  const [form, setForm] = useState(blank);
+  const [file, setFile] = useState(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState('');
+  const base = `/admin/collaborators/${collab.id}`;
+
+  const load = useCallback(async () => {
+    try {
+      const res = await http.get(`${base}/detail`, { timeout: 30000 });
+      setDetail((res.data && res.data.collaborator) || null);
+      setPayments(Array.isArray(res.data && res.data.payments) ? res.data.payments : []);
+      setError('');
+    } catch (e) { setError(errText(e, 'No se pudo cargar el detalle.')); }
+  }, [http, base]);
+  useEffect(() => { load(); }, [load]);
+
+  const existing = useMemo(() => payments.find((p) => p.year === Number(form.year) && p.month === Number(form.month)), [payments, form.year, form.month]);
+  const pick = (patch) => {
+    const next = { ...form, ...patch };
+    const hit = payments.find((p) => p.year === Number(next.year) && p.month === Number(next.month));
+    setForm(hit ? { ...next, amount: String(hit.amount ?? ''), title: hit.title || '', note: hit.note || '' } : { ...next, amount: '', title: '', note: '' });
+    setFile(null); setFileKey((k) => k + 1); setOk(''); setError('');
+  };
+  const years = useMemo(() => { const y = new Set([thisYear - 2, thisYear - 1, thisYear, thisYear + 1]); payments.forEach((p) => y.add(p.year)); return [...y].sort((a, b) => b - a); }, [payments, thisYear]);
+
+  const onFile = (e) => {
+    const f = e.target.files && e.target.files[0];
+    setError(''); setOk('');
+    if (!f) { setFile(null); return; }
+    const ext = f.name.includes('.') ? `.${f.name.split('.').pop().toLowerCase()}` : '';
+    if (!PAYMENT_EXTS.includes(ext)) { setError('Formato no permitido. Sube un PDF (o .xlsx, .xlsm, .csv).'); e.target.value = ''; setFile(null); return; }
+    if (f.size > PAYMENT_MAX_MB * 1048576) { setError(`El archivo supera el máximo de ${PAYMENT_MAX_MB} MB.`); e.target.value = ''; setFile(null); return; }
+    setFile(f);
+  };
+
+  const save = async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+    const amount = Number(String(form.amount).replace(/,/g, ''));
+    if (String(form.amount).trim() === '' || !Number.isFinite(amount) || amount < 0) { setError('Captura el monto total del corte (número mayor o igual a 0).'); return; }
+    setBusy(true); setError(''); setOk('');
+    try {
+      const body = { amount, title: form.title.trim(), note: form.note.trim() };
+      if (file) { body.file_name = file.name; body.file_b64 = await readAsBase64(file); }
+      const res = await http.put(`${base}/payments/${form.year}/${form.month}`, body, { timeout: 120000 });
+      setOk(res.data && res.data.replaced ? 'Corte reemplazado.' : 'Corte guardado.');
+      setFile(null); setFileKey((k) => k + 1);
+      await load();
+    } catch (e) { setError(errText(e, 'No se pudo guardar el corte.')); }
+    setBusy(false);
+  };
+  const remove = async (p) => {
+    setBusy(true); setError(''); setOk(''); setConfirm('');
+    try { await http.delete(`${base}/payments/${p.year}/${p.month}`, { timeout: 30000 }); setOk('Corte eliminado.'); await load(); } catch (e) { setError(errText(e, 'No se pudo eliminar el corte.')); }
+    setBusy(false);
+  };
+  const fetchFile = async (p) => (await http.get(`${base}/payments/${p.year}/${p.month}/file`, { responseType: 'blob', timeout: 60000 })).data;
+  const download = async (p) => { setError(''); try { saveBlobAs(await fetchFile(p), p.file_name); } catch (e) { setError(errText(e, 'No se pudo descargar.')); } };
+  const view = async (p) => {
+    setError('');
+    const w = window.open('about:blank', '_blank');
+    try { openBlobInTab(await fetchFile(p), w); } catch (e) { if (w) w.close(); setError(errText(e, 'No se pudo abrir.')); }
+  };
+
+  const inp = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white';
+  const counts = (detail && detail.counts) || {};
+  return (
+    <div data-testid="collab-detail" className="mt-3 pt-3 border-t border-gray-200">
+      {error && <Msg testid="detail-error">{error}</Msg>}
+      {ok && <Msg kind="ok" testid="detail-ok">{ok}</Msg>}
+      {detail ? (
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs mb-4" data-testid="detail-profile">
+          {[['Usuario', `@${detail.username}`], ['Etiqueta', detail.tracking_tag], ['Estado', detail.active ? 'Activo' : 'Desactivado'], ['Creado', fmtDate(detail.created_at)], ['Último acceso', fmtDate(detail.last_login)],
+            ['Productos', fmtN(counts.products)], ['Ofertas', fmtN(counts.offers)], ['Videos', fmtN(counts.videos)]].map(([k, v]) => (
+            <div key={k} className="bg-gray-50 border border-gray-200 rounded-lg p-2 min-w-0"><dt className="font-bold uppercase text-gray-500 text-[10px]">{k}</dt><dd className="font-black text-gray-900 break-words">{v}</dd></div>
+          ))}
+        </dl>
+      ) : null}
+
+      <h4 className="text-sm font-black text-gray-900">Pagos mensuales</h4>
+      <p className="text-xs text-gray-500 mb-2">El colaborador ve el nombre del documento, el monto y el archivo en su sección «Mis pagos». Un corte por mes y año: guardar de nuevo lo reemplaza sin tocar otros meses.</p>
+      <form onSubmit={save} data-testid="pay-form" className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-gray-50 border border-gray-200 rounded-xl p-3 mb-3">
+        <label className="text-xs font-bold text-gray-600">Mes
+          <select data-testid="pay-month" className={inp} value={form.month} onChange={(e) => pick({ month: Number(e.target.value) })}>
+            {MONTHS_ES.map((m, i) => <option key={m} value={i + 1}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-bold text-gray-600">Año
+          <select data-testid="pay-year" className={inp} value={form.year} onChange={(e) => pick({ year: Number(e.target.value) })}>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-bold text-gray-600">Monto total del corte (MXN)
+          <input data-testid="pay-amount" className={inp} inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="12500.00" />
+        </label>
+        <label className="text-xs font-bold text-gray-600">Nombre del documento (lo verá el colaborador)
+          <input data-testid="pay-title" className={inp} value={form.title} maxLength={80} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder={`Corte de ${MONTHS_ES[form.month - 1]} ${form.year}`} />
+        </label>
+        <label className="sm:col-span-2 text-xs font-bold text-gray-600">Nota (opcional)
+          <textarea data-testid="pay-note" className={inp} rows={2} maxLength={500} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+        </label>
+        <label className="sm:col-span-2 text-xs font-bold text-gray-600">Archivo: PDF (o .xlsx, .xlsm, .csv), máx. {PAYMENT_MAX_MB} MB
+          <input key={fileKey} data-testid="pay-file" type="file" accept=".pdf,.xlsx,.xlsm,.csv,application/pdf" className={inp} onChange={onFile} />
+          {existing && existing.has_file ? <span className="block font-normal text-[11px] text-gray-500 mt-0.5">Archivo actual: {existing.file_name}. Si no subes otro, se conserva.</span> : null}
+        </label>
+        <div className="sm:col-span-2 flex items-center gap-2">
+          <button type="submit" disabled={busy} data-testid="pay-save" className="px-4 py-2 rounded-lg bg-purple-600 text-white font-bold text-sm disabled:opacity-50">{existing ? 'Reemplazar corte' : 'Guardar corte'}</button>
+          {existing ? <span className="text-xs text-yellow-700 font-semibold" data-testid="pay-existing">Ya existe un corte de este mes: guardar lo reemplaza.</span> : null}
+        </div>
+      </form>
+
+      {payments.length === 0 ? <p className="text-sm text-gray-500" data-testid="pay-list-empty">Aún no hay cortes de pago.</p> : (
+        <ul className="space-y-2" data-testid="pay-list">
+          {payments.map((p) => (
+            <li key={`${p.year}-${p.month}`} data-testid="pay-item" className="bg-white border border-gray-200 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-gray-900 truncate">{p.title} <span className="font-normal text-gray-500">· <span className="capitalize">{p.month_name}</span> {p.year}</span></p>
+                <p className="text-xs text-gray-600">{money(p.amount)}{p.has_file ? ` · ${p.file_name} (${fmtBytes(p.file_size)})` : ' · sin archivo'}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {p.has_file && p.file_type === 'application/pdf' ? <button type="button" onClick={() => view(p)} data-testid="pay-view" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold">Ver</button> : null}
+                {p.has_file ? <button type="button" onClick={() => download(p)} data-testid="pay-download" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold">Descargar</button> : null}
+                <button type="button" onClick={() => pick({ month: p.month, year: p.year })} data-testid="pay-edit" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold">Editar</button>
+                {confirm === `${p.year}-${p.month}` ? (
+                  <>
+                    <button type="button" disabled={busy} onClick={() => remove(p)} data-testid="pay-del-yes" className="px-2 py-1 rounded bg-red-600 text-white text-xs font-bold">Confirmar eliminar</button>
+                    <button type="button" onClick={() => setConfirm('')} className="px-2 py-1 rounded bg-gray-200 text-xs font-bold">No</button>
+                  </>
+                ) : <button type="button" onClick={() => setConfirm(`${p.year}-${p.month}`)} data-testid="pay-del" className="px-2 py-1 rounded bg-red-50 border border-red-300 text-red-700 text-xs font-bold">Eliminar</button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function CollaboratorsBlock({ http, onSecret }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
@@ -65,6 +221,7 @@ function CollaboratorsBlock({ http, onSecret }) {
   const [editId, setEditId] = useState('');
   const [edit, setEdit] = useState({ display_name: '', tracking_tag: '' });
   const [confirm, setConfirm] = useState(''); // "tipo:id" de la acción destructiva pendiente
+  const [openId, setOpenId] = useState(''); // colaborador con el detalle abierto
 
   const load = useCallback(async () => {
     try {
@@ -110,7 +267,7 @@ function CollaboratorsBlock({ http, onSecret }) {
     setBusy(true); setError(''); setOk(''); setConfirm('');
     try {
       await http.delete(`/admin/collaborators/${c.id}`, { timeout: 30000 });
-      setOk(`Colaborador «${c.display_name}» eliminado. Sus productos, ofertas y videos se conservan hasta que venzan o los modere el admin.`);
+      setOk(`Colaborador «${c.display_name}» eliminado. Sus comprobantes de pago se borraron; sus productos, ofertas y videos se conservan hasta que venzan o los modere el admin.`);
       await load();
     } catch (e) { setError(errText(e, 'No se pudo eliminar.')); }
     setBusy(false);
@@ -157,6 +314,7 @@ function CollaboratorsBlock({ http, onSecret }) {
                     <p className="text-xs text-gray-600 break-all">@{c.username} · etiqueta <b>{c.tracking_tag}</b> · último acceso {fmtDate(c.last_login)}</p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => setOpenId(openId === c.id ? '' : c.id)} aria-expanded={openId === c.id} data-testid="collab-detail-toggle" className="px-2 py-1 rounded bg-indigo-50 border border-indigo-300 text-indigo-800 text-xs font-bold">{openId === c.id ? 'Cerrar detalle' : 'Detalle y pagos'}</button>
                     <button type="button" onClick={() => { setEditId(c.id); setEdit({ display_name: c.display_name || '', tracking_tag: c.tracking_tag || '' }); }} data-testid="collab-edit" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold">Editar</button>
                     <button type="button" disabled={busy} onClick={() => patch(c, { active: !c.active }, c.active ? 'Colaborador desactivado: sus sesiones se cerraron.' : 'Colaborador activado.')} data-testid="collab-toggle" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold flex items-center gap-1"><Power size={12} />{c.active ? 'Desactivar' : 'Activar'}</button>
                     {confirm === `reset:${c.id}` ? (
@@ -167,6 +325,7 @@ function CollaboratorsBlock({ http, onSecret }) {
                     ) : <button type="button" onClick={() => setConfirm(`reset:${c.id}`)} data-testid="collab-reset" className="px-2 py-1 rounded bg-gray-100 border border-gray-300 text-xs font-bold flex items-center gap-1"><KeyRound size={12} />Restablecer contraseña</button>}
                     {confirm === `del:${c.id}` ? (
                       <>
+                        <span className="text-[11px] font-semibold text-red-700 self-center" data-testid="collab-del-warn">También se borran sus comprobantes de pago.</span>
                         <button type="button" disabled={busy} onClick={() => remove(c)} data-testid="collab-del-yes" className="px-2 py-1 rounded bg-red-600 text-white text-xs font-bold">Confirmar eliminar</button>
                         <button type="button" onClick={() => setConfirm('')} className="px-2 py-1 rounded bg-gray-200 text-xs font-bold">No</button>
                       </>
@@ -174,6 +333,7 @@ function CollaboratorsBlock({ http, onSecret }) {
                   </div>
                 </div>
               )}
+              {openId === c.id ? <CollaboratorDetail http={http} collab={c} /> : null}
             </li>
           ))}
         </ul>

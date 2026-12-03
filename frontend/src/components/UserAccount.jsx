@@ -4,6 +4,7 @@
 // - El token vive en localStorage (cz_user_token); el panel admin usa su propio token en memoria y no se mezcla.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import { saveCollabToken, COLLAB_PORTAL_HASH } from './collabSession';
 import { track } from '../metrics';
 
 const TOKEN_KEY = 'cz_user_token';
@@ -308,6 +309,20 @@ export function useUserAccount(api) {
     } catch (e) { setError(errorText(e, 'No pudimos iniciar sesión.')); return false; } finally { setBusy(false); }
   }, [call, adoptSession]);
 
+  // "Soy colaborador": usuario y contraseña que crea el admin. Sesión aparte (no toca la de usuario) y lleva al portal.
+  const loginCollab = useCallback(async ({ username, password }) => {
+    setBusy(true); setError('');
+    try {
+      const res = await axios.post(`${api}/collab/login`, { username: String(username || '').trim(), password }, { timeout: 60000 });
+      const data = res && res.data;
+      if (!data || !data.token) throw new Error('sin token');
+      saveCollabToken(data.token);
+      setModal({ open: false, mode: 'login' });
+      window.location.hash = COLLAB_PORTAL_HASH;
+      return true;
+    } catch (e) { setError(errorText(e, 'No pudimos iniciar sesión como colaborador.')); return false; } finally { setBusy(false); }
+  }, [api]);
+
   const logout = useCallback(async () => {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     await syncNow(); // el progreso queda guardado en la cuenta antes de salir
@@ -328,7 +343,7 @@ export function useUserAccount(api) {
     } catch (e) { setError(errorText(e, 'No pudimos guardar los cambios.')); return false; } finally { setBusy(false); }
   }, [call]);
 
-  return { user, ready, modal, busy, error, setError, open, close, setMode, register, login, logout, updateProfile, scheduleSync, alias: user ? user.alias : null };
+  return { user, ready, modal, busy, error, setError, open, close, setMode, register, login, loginCollab, logout, updateProfile, scheduleSync, alias: user ? user.alias : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -415,9 +430,11 @@ export function AccountModal({ account, isLight = true }) {
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [saved, setSaved] = useState(false);
+  const [collUser, setCollUser] = useState('');
+  const [collPass, setCollPass] = useState('');
   const closeRef = useRef(account.close);
   closeRef.current = account.close;
-  const mode = user ? 'profile' : (modal.mode === 'register' ? 'register' : 'login');
+  const mode = modal.mode === 'collab' ? 'collab' : (user ? 'profile' : (modal.mode === 'register' ? 'register' : 'login'));
 
   useEffect(() => {
     if (!modal.open) return undefined;
@@ -429,6 +446,7 @@ export function AccountModal({ account, isLight = true }) {
   useEffect(() => {
     if (modal.open && user) { setAlias(user.alias); setAvatar(user.avatar); setSaved(false); setCurPw(''); setNewPw(''); }
     if (modal.open && !user) { setPassword(''); }
+    if (!modal.open) { setCollPass(''); }
   }, [modal.open, user]);
 
   if (!modal.open) return null;
@@ -455,15 +473,15 @@ export function AccountModal({ account, isLight = true }) {
       <div role="dialog" aria-modal="true" aria-label="Cuenta CapiBaraML" data-testid="account-modal" className={`w-full sm:max-w-md max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-2xl p-4 sm:p-5 ${card}`}>
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-black leading-tight">{mode === 'profile' ? 'Mi cuenta' : mode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
+            <h2 className="text-lg font-black leading-tight">{mode === 'profile' ? 'Mi cuenta' : mode === 'register' ? 'Crear cuenta' : mode === 'collab' ? 'Soy colaborador' : 'Iniciar sesión'}</h2>
             <p className={`text-xs ${isLight ? 'text-gray-600' : 'text-neutral-400'}`}>
-              {mode === 'profile' ? 'Tus récords se guardan en tu cuenta.' : 'Opcional: puedes navegar y jugar sin cuenta. Con ella guardas tus récords.'}
+              {mode === 'profile' ? 'Tus récords se guardan en tu cuenta.' : mode === 'collab' ? 'Entra con el usuario y la contraseña que te dio el administrador.' : 'Opcional: puedes navegar y jugar sin cuenta. Con ella guardas tus récords.'}
             </p>
           </div>
           <button type="button" data-testid="account-close" onClick={account.close} aria-label="Cerrar" className="min-h-[40px] min-w-[40px] rounded-full text-lg font-black hover:bg-black/10">✕</button>
         </div>
 
-        {mode !== 'profile' && (
+        {(mode === 'login' || mode === 'register') && (
           <form onSubmit={submit} className="space-y-3" noValidate>
             <div className="flex gap-1 p-1 rounded-lg bg-black/10" role="tablist">
               <button type="button" role="tab" aria-selected={mode === 'login'} data-testid="account-tab-login" onClick={() => account.setMode('login')} className={`flex-1 min-h-[38px] rounded-md text-xs font-black ${mode === 'login' ? 'bg-yellow-400 text-black' : ''}`}>Ya tengo cuenta</button>
@@ -487,6 +505,29 @@ export function AccountModal({ account, isLight = true }) {
             {error && <p role="alert" data-testid="account-error" className="text-sm font-bold text-red-500">{error}</p>}
             <button type="submit" data-testid="account-submit" disabled={busy} className="w-full min-h-[46px] rounded-xl bg-yellow-400 hover:bg-yellow-300 disabled:opacity-60 text-black font-black text-sm">
               {busy ? 'Un momento…' : mode === 'register' ? 'Crear mi cuenta' : 'Entrar'}
+            </button>
+            <button type="button" data-testid="account-collab-open" onClick={() => account.setMode('collab')} className={`w-full min-h-[44px] rounded-xl border text-sm font-black ${isLight ? 'border-gray-300 text-gray-800 hover:bg-gray-50' : 'border-neutral-600 text-neutral-100 hover:bg-neutral-800'}`}>
+              Soy colaborador
+            </button>
+          </form>
+        )}
+
+        {mode === 'collab' && (
+          <form onSubmit={async (e) => { e.preventDefault(); if (busy) return; await account.loginCollab({ username: collUser, password: collPass }); }} className="space-y-3" noValidate data-testid="collab-login-form">
+            <div>
+              <label className={label} htmlFor="col-user">Usuario de colaborador</label>
+              <input id="col-user" data-testid="collab-username" className={input} value={collUser} maxLength={24} autoComplete="username" autoCapitalize="none" onChange={(e) => setCollUser(e.target.value)} />
+            </div>
+            <div>
+              <label className={label} htmlFor="col-pass">Contraseña</label>
+              <input id="col-pass" data-testid="collab-password" type="password" className={input} value={collPass} maxLength={72} autoComplete="current-password" onChange={(e) => setCollPass(e.target.value)} />
+            </div>
+            {error && <p role="alert" data-testid="account-error" className="text-sm font-bold text-red-500">{error}</p>}
+            <button type="submit" data-testid="collab-submit" disabled={busy || !collUser.trim() || !collPass} className="w-full min-h-[46px] rounded-xl bg-yellow-400 hover:bg-yellow-300 disabled:opacity-60 text-black font-black text-sm">
+              {busy ? 'Un momento…' : 'Entrar al portal'}
+            </button>
+            <button type="button" data-testid="collab-back" onClick={() => account.setMode(user ? 'profile' : 'login')} className={`w-full min-h-[40px] rounded-xl text-xs font-bold underline ${isLight ? 'text-gray-700' : 'text-neutral-300'}`}>
+              Volver
             </button>
           </form>
         )}

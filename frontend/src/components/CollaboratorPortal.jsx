@@ -2,10 +2,7 @@
 // Cada colaborador solo ve y modifica lo suyo; el backend lo garantiza (el dueño sale del token, nunca de un parámetro).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-
-const TOKEN_KEY = 'CapiBaraCollabToken';
-const readToken = () => { try { return window.sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } };
-const saveToken = (t) => { try { if (t) window.sessionStorage.setItem(TOKEN_KEY, t); else window.sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* sin almacenamiento */ } };
+import { readCollabToken as readToken, saveCollabToken as saveToken, saveBlobAs, openBlobInTab, fmtBytes } from './collabSession';
 
 const fmtN = (n) => Number(n || 0).toLocaleString('es-MX');
 const fmtPct = (n) => `${Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })} %`;
@@ -373,6 +370,72 @@ function TagMetricsTab({ http, tag }) {
   );
 }
 
+// ---------- Mis pagos ----------
+function PaymentsTab({ http }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const res = await http.get('/collab/payments', { timeout: 30000 });
+      setList(Array.isArray(res.data && res.data.payments) ? res.data.payments : []);
+      setError('');
+    } catch (e) { setList([]); setError(errText(e, 'No se pudieron cargar tus pagos.')); }
+  }, [http]);
+  useEffect(() => { load(); }, [load]);
+
+  const fetchFile = async (p) => {
+    const res = await http.get(`/collab/payments/${p.year}/${p.month}/file`, { responseType: 'blob', timeout: 60000 });
+    return res.data;
+  };
+  const download = async (p) => {
+    setBusyKey(`${p.year}-${p.month}`); setError('');
+    try { saveBlobAs(await fetchFile(p), p.file_name); } catch (e) { setError(errText(e, 'No se pudo descargar el archivo.')); }
+    setBusyKey('');
+  };
+  const view = async (p) => {
+    setBusyKey(`${p.year}-${p.month}`); setError('');
+    const w = window.open('about:blank', '_blank'); // se abre antes del fetch para que no lo bloquee el navegador
+    try { openBlobInTab(await fetchFile(p), w); } catch (e) { if (w) w.close(); setError(errText(e, 'No se pudo abrir el archivo.')); }
+    setBusyKey('');
+  };
+
+  const years = useMemo(() => {
+    const by = {};
+    (list || []).forEach((p) => { (by[p.year] = by[p.year] || []).push(p); });
+    return Object.keys(by).sort((a, b) => b - a).map((y) => ({ year: y, items: by[y], total: by[y].reduce((t, p) => t + (Number(p.amount) || 0), 0) }));
+  }, [list]);
+
+  return (
+    <div data-testid="collab-payments">
+      <p className="text-xs text-gray-600 mb-3">Aquí aparecen los comprobantes o reportes de pago que sube el administrador, uno por mes. Solo tú puedes ver y descargar los tuyos.</p>
+      {error && <Msg testid="pay-error">{error}</Msg>}
+      {list === null ? <p className="text-sm text-gray-500">Cargando…</p> : years.length === 0 ? <p className="text-sm text-gray-500" data-testid="pay-empty">Todavía no hay pagos registrados.</p> : years.map((g) => (
+        <section key={g.year} className="mb-5" data-testid="pay-year">
+          <h3 className="text-sm font-black text-gray-900 mb-2">{g.year} <span className="font-semibold text-gray-600">· total {money(g.total)}</span></h3>
+          <ul className="space-y-2">
+            {g.items.map((p) => (
+              <li key={`${p.year}-${p.month}`} data-testid="pay-row" className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-gray-900 truncate" data-testid="pay-title">{p.title}</p>
+                  <p className="text-xs text-gray-600"><span className="capitalize">{p.month_name}</span> {p.year} · <b data-testid="pay-amount">{money(p.amount)}</b>{p.has_file ? ` · ${p.file_name} (${fmtBytes(p.file_size)})` : ' · sin archivo'}</p>
+                  {p.note ? <p className="text-xs text-gray-500 mt-0.5">{p.note}</p> : null}
+                </div>
+                {p.has_file ? (
+                  <div className="flex gap-1.5">
+                    {p.file_type === 'application/pdf' ? <button type="button" disabled={busyKey === `${p.year}-${p.month}`} onClick={() => view(p)} data-testid="pay-view" className={`${btn} !py-1 !px-2 !text-xs bg-gray-100 border border-gray-300`}>Ver</button> : null}
+                    <button type="button" disabled={busyKey === `${p.year}-${p.month}`} onClick={() => download(p)} data-testid="pay-download" className={`${btn} !py-1 !px-2 !text-xs bg-green-600 text-white`}>Descargar</button>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 // ---------- Contraseña ----------
 function PasswordTab({ http, onNewToken }) {
   const [f, setF] = useState({ current: '', next: '', again: '' });
@@ -407,7 +470,7 @@ function PasswordTab({ http, onNewToken }) {
 }
 
 // ---------- Portal ----------
-const TABS = [['products', 'Productos'], ['offers', 'Ofertas'], ['videos', 'Videos'], ['site', 'Métricas del sitio'], ['tag', 'Mi etiqueta'], ['password', 'Contraseña']];
+const TABS = [['products', 'Productos'], ['offers', 'Ofertas'], ['videos', 'Videos'], ['site', 'Métricas del sitio'], ['tag', 'Mi etiqueta'], ['payments', 'Mis pagos'], ['password', 'Contraseña']];
 
 export default function CollaboratorPortal({ API }) {
   const tokenRef = useRef(readToken());
@@ -511,6 +574,7 @@ export default function CollaboratorPortal({ API }) {
         {tab === 'videos' && <VideosTab http={http} />}
         {tab === 'site' && <SiteMetricsTab http={http} />}
         {tab === 'tag' && <TagMetricsTab http={http} tag={me && me.tracking_tag} />}
+        {tab === 'payments' && <PaymentsTab http={http} />}
         {tab === 'password' && <PasswordTab http={http} onNewToken={(t) => { tokenRef.current = t; saveToken(t); }} />}
       </div>
     </>
