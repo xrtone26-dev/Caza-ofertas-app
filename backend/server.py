@@ -2340,12 +2340,30 @@ def _ml_conversion(clics: int, unidades: int) -> float:
     return round(unidades * 100.0 / clics, 2) if clics > 0 else 0.0
 
 
+def _norm_ml_tag(raw: Any) -> str:
+    return re.sub(r"\s+", " ", str(raw or "")).strip()
+
+
+async def _ml_tag_registry() -> Dict[str, Dict[str, Any]]:
+    """etiqueta en minúsculas -> {tag, active, owner}. Solo colaboradores registrados y la etiqueta propia del admin."""
+    reg: Dict[str, Dict[str, Any]] = {}
+    for c in await db.collaborators.find({}).to_list(length=2000):
+        t = str(c.get("tracking_tag") or "")
+        if t:
+            reg[t.lower()] = {"tag": t, "active": bool(c.get("active", True)), "owner": "collaborator"}
+    own = await _admin_own_tag()
+    if own and own.lower() not in reg:
+        reg[own.lower()] = {"tag": own, "active": True, "owner": "admin"}
+    return reg
+
+
 def _clean_ml_row(raw: Any, default_date: Optional[str]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("fila inválida")
-    tag = str(raw.get("etiqueta_seguimiento") or "").strip()
+    tag_raw = raw.get("etiqueta_seguimiento")
+    tag = _norm_ml_tag(tag_raw if tag_raw not in (None, "") else raw.get("etiqueta"))  # alias: etiqueta
     if not COLLAB_TAG_RE.match(tag):
-        raise ValueError("etiqueta_seguimiento inválida")
+        raise ValueError("etiqueta inválida")
     fecha = str(raw.get("fecha") or default_date or _mx_today().strftime("%Y-%m-%d")).strip()
     try:
         fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
@@ -2378,7 +2396,8 @@ async def _ml_ingest(body: MLTagMetricsBatch):
         except ValueError:
             raise HTTPException(status_code=400, detail="fecha inválida (usa YYYY-MM-DD)")
     await _ensure_ml_indexes()
-    accepted, rejected = 0, []  # etiqueta+día repetidos en el lote: gana la última (dos upserts)
+    registry = await _ml_tag_registry()
+    accepted, rejected, unmapped = 0, [], []  # etiqueta+día repetidos en el lote: gana la última (dos upserts)
     now = datetime.utcnow()
     for i, raw in enumerate(rows):
         try:
@@ -2386,11 +2405,17 @@ async def _ml_ingest(body: MLTagMetricsBatch):
         except ValueError as e:
             rejected.append({"index": i, "error": str(e)})
             continue
+        info = registry.get(doc["tag_lower"])
+        if info is None or not info["active"]:  # no se asigna a nadie: se reporta y no se guarda
+            unmapped.append({"index": i, "etiqueta": doc["etiqueta_seguimiento"], "fecha": doc["fecha"],
+                             "motivo": "no_registrada" if info is None else "inactiva"})
+            continue
+        doc["etiqueta_seguimiento"] = info["tag"]  # se guarda con la grafía registrada
         await db.ml_tag_metrics.update_one(
             {"tag_lower": doc["tag_lower"], "fecha": doc["fecha"]},
             {"$set": {**doc, "updated_at": now}, "$setOnInsert": {"created_at": now}}, upsert=True)
         accepted += 1
-    return {"success": True, "accepted": accepted, "rejected": rejected}
+    return {"success": True, "accepted": accepted, "rejected": rejected, "unmapped": unmapped}
 
 
 async def _ml_range_payload(tag: str, rng: str) -> Dict[str, Any]:
@@ -2416,6 +2441,94 @@ async def _ml_range_payload(tag: str, rng: str) -> Dict[str, Any]:
             "totals": {"clics": clics, "unidades_vendidas": unidades, "tasa_conversion": _ml_conversion(clics, unidades),
                        "aumento_estimado": round(aum_sum / len(out_days), 4) if out_days else 0.0, "days_with_data": len(out_days)},
             "last_update": last.isoformat() + "Z" if last else None}
+
+
+ML_GRANULARITY = {"day": "day", "dia": "day", "día": "day", "week": "week", "semana": "week",
+                  "month": "month", "mes": "month", "year": "year", "ano": "year", "año": "year"}
+
+
+def _ml_period(fecha: str, gran: str):
+    """(clave, inicio, fin) del periodo de calendario al que pertenece `fecha` (semana: lunes a domingo)."""
+    d = datetime.strptime(fecha, "%Y-%m-%d")
+    if gran == "day":
+        a = b = d
+        key = fecha
+    elif gran == "week":
+        a = d - timedelta(days=d.weekday())
+        b = a + timedelta(days=6)
+        key = a.strftime("%Y-%m-%d")
+    elif gran == "month":
+        a = d.replace(day=1)
+        b = (a.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        key = a.strftime("%Y-%m")
+    else:
+        a, b = d.replace(month=1, day=1), d.replace(month=12, day=31)
+        key = a.strftime("%Y")
+    return key, a.strftime("%Y-%m-%d"), b.strftime("%Y-%m-%d")
+
+
+def _ml_default_from(today: datetime, gran: str) -> datetime:
+    if gran == "day":
+        return today - timedelta(days=29)
+    if gran == "week":
+        return today - timedelta(days=today.weekday() + 77)  # 12 semanas (lunes a domingo)
+    if gran == "month":
+        y, m = today.year, today.month - 11
+        if m < 1:
+            y, m = y - 1, m + 12
+        return today.replace(year=y, month=m, day=1)
+    return today - timedelta(days=ML_METRICS_HISTORY_DAYS - 1)
+
+
+async def _ml_grouped_payload(tag: str, granularity: str, desde: Optional[str] = None, hasta: Optional[str] = None) -> Dict[str, Any]:
+    gran = ML_GRANULARITY.get(str(granularity or "").strip().lower())
+    if not gran:
+        raise HTTPException(status_code=400, detail="granularity inválido (day, week, month, year)")
+    today = _mx_today()
+    try:
+        end_dt = datetime.strptime(hasta, "%Y-%m-%d") if hasta else today
+        start_dt = datetime.strptime(desde, "%Y-%m-%d") if desde else _ml_default_from(end_dt, gran)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="desde/hasta inválidos (usa YYYY-MM-DD)")
+    if start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="desde no puede ser posterior a hasta")
+    if (end_dt - start_dt).days > ML_METRICS_HISTORY_DAYS + 1:
+        raise HTTPException(status_code=400, detail=f"El rango máximo es de {ML_METRICS_HISTORY_DAYS} días")
+    start, end = start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d")
+    docs = await db.ml_tag_metrics.find({"tag_lower": tag.lower(), "fecha": {"$gte": start, "$lte": end}}).sort("fecha", 1).to_list(length=1000)
+    buckets: Dict[str, Dict[str, Any]] = {}
+    t_clics = t_units = 0
+    t_aum = 0.0
+    for d in docs:
+        c, u, a = int(d.get("clics", 0) or 0), int(d.get("unidades_vendidas", 0) or 0), float(d.get("aumento_estimado", 0) or 0)
+        key, p_from, p_to = _ml_period(str(d.get("fecha")), gran)
+        b = buckets.setdefault(key, {"periodo": key, "desde": p_from, "hasta": p_to, "clics": 0, "unidades_vendidas": 0,
+                                     "aumento_estimado": 0.0, "days_with_data": 0})
+        b["clics"] += c
+        b["unidades_vendidas"] += u
+        b["aumento_estimado"] += a
+        b["days_with_data"] += 1
+        t_clics += c
+        t_units += u
+        t_aum += a
+    out = []
+    for key in sorted(buckets):
+        b = buckets[key]
+        b["aumento_estimado"] = round(b["aumento_estimado"], 2)
+        b["tasa_conversion"] = _ml_conversion(b["clics"], b["unidades_vendidas"])
+        out.append(b)
+    last = max((d.get("updated_at") for d in docs if d.get("updated_at")), default=None)
+    return {"etiqueta_seguimiento": tag, "granularity": gran, "from": start, "to": end, "buckets": out,
+            "totals": {"clics": t_clics, "unidades_vendidas": t_units, "tasa_conversion": _ml_conversion(t_clics, t_units),
+                       "aumento_estimado": round(t_aum, 2), "days_with_data": len(docs), "periods": len(out)},
+            "last_update": last.isoformat() + "Z" if last else None}
+
+
+async def _admin_collab_ml_metrics(collab_id: str, granularity: str, desde: Optional[str], hasta: Optional[str]):
+    doc = await db.collaborators.find_one({"_id": collab_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+    return await _ml_grouped_payload(str(doc.get("tracking_tag") or ""), granularity, desde, hasta)
 
 
 async def _admin_own_tag() -> str:
@@ -2474,7 +2587,10 @@ for _prefix in ("", "/api"):
         return await _ml_ingest(body)
 
     @api_router.get(f"{_prefix}/collab/ml-metrics")
-    async def collab_ml_metrics(range: str = "week", collab: Dict[str, Any] = Depends(require_collab)):
+    async def collab_ml_metrics(range: str = "week", collab: Dict[str, Any] = Depends(require_collab),
+                                granularity: Optional[str] = None, desde: Optional[str] = None, hasta: Optional[str] = None):
+        if granularity:  # histórico por Día / Semana / Mes / Año (siempre con la etiqueta del token)
+            return await _ml_grouped_payload(str(collab.get("tracking_tag") or ""), granularity, desde, hasta)
         return await _ml_range_payload(str(collab.get("tracking_tag") or ""), range)
 
     @api_router.get(f"{_prefix}/collab/site-metrics")
@@ -2484,6 +2600,10 @@ for _prefix in ("", "/api"):
     @api_router.get(f"{_prefix}/admin/ml-metrics", dependencies=admin_only)
     async def admin_ml_metrics(tag: Optional[str] = None, range: str = "week"):
         return await _admin_ml_metrics(tag, range)
+
+    @api_router.get(f"{_prefix}/admin/collaborators/{{collab_id}}/ml-metrics", dependencies=admin_only)
+    async def admin_collab_ml_metrics(collab_id: str, granularity: str = "day", desde: Optional[str] = None, hasta: Optional[str] = None):
+        return await _admin_collab_ml_metrics(collab_id, granularity, desde, hasta)
 
     @api_router.get(f"{_prefix}/admin/ml-metrics/tags", dependencies=admin_only)
     async def admin_ml_metrics_tags():

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { readCollabToken as readToken, saveCollabToken as saveToken, saveBlobAs, openBlobInTab, fmtBytes } from './collabSession';
+import MlPeriodMetrics from './MlPeriodMetrics';
 
 const fmtN = (n) => Number(n || 0).toLocaleString('es-MX');
 const fmtPct = (n) => `${Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })} %`;
@@ -373,6 +374,7 @@ function TagMetricsTab({ http, tag }) {
           )}
         </>
       ) : !error ? <p className="text-sm text-gray-500">Cargando…</p> : null}
+      <div className="mt-4"><MlPeriodMetrics http={http} path="/collab/ml-metrics" testid="collab-ml-period" /></div>
     </div>
   );
 }
