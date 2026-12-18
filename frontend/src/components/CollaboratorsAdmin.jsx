@@ -3,6 +3,7 @@
 // estado del ciclo de 7 días (la migración requiere confirmación escrita) y métricas de Mercado Libre por etiqueta.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Copy, Trash2, Eye, EyeOff, KeyRound, Power } from 'lucide-react';
+import MlPeriodMetrics from './MlPeriodMetrics';
 import { saveBlobAs, openBlobInTab, MONTHS_ES, PAYMENT_MAX_MB, PAYMENT_EXTS, fmtBytes } from './collabSession';
 
 const fmtN = (n) => Number(n || 0).toLocaleString('es-MX');
@@ -152,6 +153,8 @@ function CollaboratorDetail({ http, collab }) {
           ))}
         </dl>
       ) : null}
+
+      <MlPeriodMetrics http={http} path={`${base}/ml-metrics`} testid="collab-mlp" />
 
       <h4 className="text-sm font-black text-gray-900">Pagos mensuales</h4>
       <p className="text-xs text-gray-500 mb-2">El colaborador ve el nombre del documento, el monto y el archivo en su sección «Mis pagos». Un corte por mes y año: guardar de nuevo lo reemplaza sin tocar otros meses.</p>
